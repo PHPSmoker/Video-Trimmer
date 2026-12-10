@@ -122,7 +122,7 @@
       mode_precise_title: "Co do klatki (Wizualnie bezstratny)",
       mode_precise_pill: "0.01s",
       mode_precise_desc:
-        "Dokładne cięcie niezależnie od klatek kluczowych (H.264 CRF 15 — nieodróżnialne od oryginału, dźwięk 100% bezstratny).",
+        "Dokładne cięcie niezależnie od klatek kluczowych (H.264 CRF 15 — nieodróżnialne od oryginału, idealnie zsynchronizowany dźwięk AAC).",
 
       output_title: "Zapis plików",
       output_subfolder_html:
@@ -150,7 +150,7 @@
       modal_export_sub_smart:
         "Silnik Smart Cut (hybrydowe cięcie co do klatki — kopiuje resztę bit w bit)",
       modal_export_sub_precise:
-        "Silnik FFmpeg Precyzyjny (co do klatki, CRF 15 + bezstratne audio)",
+        "Silnik FFmpeg Precyzyjny (co do klatki, CRF 15 + zsynchronizowane audio)",
       modal_export_done: "Gotowe! Wszystkie filmy przycięte",
       modal_export_warn: "Zakończono z ostrzeżeniami",
       modal_close: "Zamknij",
@@ -342,7 +342,7 @@
       mode_precise_title: "Frame-Exact (Visually Lossless)",
       mode_precise_pill: "0.01s",
       mode_precise_desc:
-        "Exact frame cutting regardless of keyframes (H.264 CRF 15 — visually indistinguishable, audio copied 100% losslessly).",
+        "Exact frame cutting regardless of keyframes (H.264 CRF 15 — visually indistinguishable, sample-accurate synced audio).",
 
       output_title: "Output Files",
       output_subfolder_html:
@@ -370,7 +370,7 @@
       modal_export_sub_smart:
         "Smart Cut hybrid engine (frame-exact lead-in + lossless stream copy)",
       modal_export_sub_precise:
-        "FFmpeg Frame-Exact engine (CRF 15 video + lossless audio copy)",
+        "FFmpeg Frame-Exact engine (CRF 15 video + synced audio)",
       modal_export_done: "Done! All videos trimmed",
       modal_export_warn: "Finished with warnings",
       modal_close: "Close",

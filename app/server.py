@@ -45,7 +45,7 @@ SESSION_FILE = CACHE_DIR / "session.json"
 MEDIA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="EventCut Studio API", version="1.1.0")
+app = FastAPI(title="EventCut Studio API", version="1.1.1")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 # In-memory state (local single-user desktop studio)

@@ -29,7 +29,7 @@ cd Video-Trimmer
 - **Smart Cut (Hybrid Frame-Exact Mode)**: Re-encodes *only* the tiny leading fraction between your exact `IN` point and the next keyframe, then bit-for-bit stream-copies the rest of the clip — combining `0.01s` precision with near-instant lossless speed.
 - **Audio Waveform, Timeline Zoom & Frame/I-Frame Stepping**: Crisp audio waveform overlaid on the filmstrip, smooth mouse-wheel zoom up to `20x` with pan bar, exact 1-frame stepping (`,` / `.`), and direct jumping between keyframes (`Ctrl + ← / →`).
 - **Keyframe (I-Frame) Visualization & Snapping**: Shows exact keyframe ticks along the timeline and optionally snaps the start cut to the nearest I-frame to avoid black/frozen lead-in frames.
-- **Frame-Exact Mode (Optional)**: Need strictly `5.00s` on any codec? Switch to visually lossless mode (`H.264 CRF 15` + lossless audio copy).
+- **Frame-Exact Mode (Optional)**: Need strictly `5.00s` on any codec? Switch to visually lossless mode (`H.264 CRF 15` + sample-accurate synced audio).
 - **1-Click Batch Trimming + Auto Best Moment + Fast Review Flow**: Apply one rule to all selected clips (*Last N sec*, *✨ Best moment (Auto — audio & motion)*, *First N sec*, *Middle*, or *Custom range*), cycle top 3 detected moments on the timeline, step through clips rapidly with `Enter` (*Approve & Next unreviewed*), and auto-save/restore your session automatically across restarts.
 - **Zero-Copy File & Folder Import**: Select dozens of large 4K/60fps videos straight from disk without copying them into browser memory (standard Drag & Drop is also supported).
 - **Safe Non-Destructive Export + Optional Recycle Bin Cleanup**: Originals are never overwritten — trimmed clips are saved into a `Trimmed` (`Przyciete`) subfolder or any custom output folder. After a successful export, an explicit confirmation button lets you safely move processed originals to the Windows Recycle Bin to reclaim disk space.
@@ -77,7 +77,7 @@ Never. The app always creates **new files** (by default inside a `Trimmed` / `Pr
 <details>
 <summary><strong>Why can lossless Stream Copy length differ by ~0.2–1.5 seconds?</strong></summary>
 
-Lossless stream copying (`-c copy`) does zero re-encoding, so cuts must start on a keyframe (I-frame) encoded in the original video. Enabling **Snap start point to nearest keyframe** ensures clean playback without black/frozen lead-in frames. If you ever need exact `0.01s` precision, switch to **Frame-Exact (Visually Lossless)** mode (`H.264 CRF 15` + 100% lossless audio copy).
+Lossless stream copying (`-c copy`) does zero re-encoding, so cuts must start on a keyframe (I-frame) encoded in the original video. Enabling **Snap start point to nearest keyframe** ensures clean playback without black/frozen lead-in frames. If you ever need exact `0.01s` precision, switch to **Frame-Exact (Visually Lossless)** mode (`H.264 CRF 15` + sample-accurate synced audio).
 </details>
 
 <details>
@@ -103,7 +103,7 @@ By default, next to your source videos in a subfolder named `Trimmed` (EN) or `P
 - **Smart Cut (Hybrydowe cięcie co do klatki)**: Rekompresuje *wyłącznie* krótki początkowy fragment od punktu `IN` do najbliższej klatki kluczowej, a resztę pliku kopiuje bit w bit (`-c copy`) — łącząc dokładność `0.01s` z prędkością i jakością bliską Stream Copy.
 - **Audio Waveform, Zoom osi czasu i skoki po klatkach**: Czytelny wykres fali dźwiękowej na osi czasu, płynne przybliżanie kółkiem myszy do `20x` z paskiem przewijania, skok o dokładnie 1 klatkę (`,` / `.`) oraz przeskakiwanie między klatkami kluczowymi (`Ctrl + ← / →`).
 - **Podgląd i wyrównanie do klatek kluczowych (I-frame)**: Złote znaczniki na osi czasu pokazują klatki kluczowe, a wyrównanie punktu startu zapobiega czarnym/zamrożonym pierwszym klatkom.
-- **Tryb „Co do klatki” (opcjonalny)**: Gdy potrzebujesz idealnie `5.00s` na dowolnym kodeku — dostępny jest tryb wizualnie bezstratny (`H.264 CRF 15` + bezstratne audio).
+- **Tryb „Co do klatki” (opcjonalny)**: Gdy potrzebujesz idealnie `5.00s` na dowolnym kodeku — dostępny jest tryb wizualnie bezstratny (`H.264 CRF 15` + zsynchronizowane audio).
 - **Masowe przycinanie 1 kliknięciem + ✨ Najlepszy moment + auto-zapis sesji**: Ustawiasz jedną regułę dla wszystkich filmów (*Ostatnie N s*, *✨ Najlepszy moment (Auto — dźwięk i ruch)*, *Pierwsze N s*, *Środek* lub *Własny zakres*), na osi czasu możesz przełączać 3 najciekawsze piki jednym przyciskiem, zatwierdzać klipy klawiszem `Enter`, a cała kolejka i ustawienia zapisują się automatycznie między uruchomieniami.
 - **Bezpieczny eksport + opcjonalne przenoszenie oryginałów do Kosza**: Oryginały nigdy nie są nadpisywane — po udanym eksporcie ręczny przycisk z potwierdzeniem i licznikiem GB pozwala bezpiecznie przenieść przycięte oryginały do Kosza Windows.
 - **Natywny wybór plików/folderów bez kopiowania**: Błyskawicznie wczytuje dziesiątki dużych plików 4K prosto z dysku (działa też Drag & Drop).
@@ -152,7 +152,7 @@ Nigdy. Program zawsze tworzy **nowe pliki** (domyślnie w podfolderze `Przyciete
 <details>
 <summary><strong>Dlaczego w trybie bezstratnym długość może się różnić o ok. 0.2–1.5 sekundy?</strong></summary>
 
-Bezstratne cięcie (`Stream Copy`) nie rekompresuje wideo, dlatego musi zaczynać się od klatki kluczowej (I-frame) zapisanej w oryginalnym pliku. Włączona opcja **Wyrównaj początek do klatki kluczowej** gwarantuje płynny start bez czarnych klatek. Jeśli potrzebujesz dokładności co do `0.01s`, przełącz tryb na **Co do klatki (Wizualnie bezstratny)** (`H.264 CRF 15` + 100% bezstratne audio).
+Bezstratne cięcie (`Stream Copy`) nie rekompresuje wideo, dlatego musi zaczynać się od klatki kluczowej (I-frame) zapisanej w oryginalnym pliku. Włączona opcja **Wyrównaj początek do klatki kluczowej** gwarantuje płynny start bez czarnych klatek. Jeśli potrzebujesz dokładności co do `0.01s`, przełącz tryb na **Co do klatki (Wizualnie bezstratny)** (`H.264 CRF 15` + zsynchronizowane audio).
 </details>
 
 <details>

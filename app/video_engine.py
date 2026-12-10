@@ -223,7 +223,7 @@ def snap_to_keyframe(target_start: float, keyframes: List[float]) -> float:
             best = kf
         else:
             break
-    return round(max(0.0, best), 3)
+    return round(max(0.0, best), 6)
 
 
 def generate_thumbnail(
@@ -1098,7 +1098,7 @@ def trim_video(
     Trim a video file cleanly.
     - mode == 'lossless': 100% bit-for-bit stream copy (-c copy), zero quality loss.
     - mode == 'smart': Hybrid Smart Cut — re-encodes only the leading partial GOP and stream-copies the rest.
-    - mode == 'precise': Frame-exact cut with visually lossless CRF 15 video & lossless audio copy.
+    - mode == 'precise': Frame-exact cut with visually lossless CRF 15 video & sample-accurate synced audio.
     """
     src = Path(input_path)
     dst = Path(output_path)
@@ -1154,9 +1154,12 @@ def trim_video(
             smart_reencoded_sec = round(end - start, 2)
 
     effective_start = start
+    seek_start = start
     if effective_mode == "lossless" and snap_kf:
         kfs = keyframes if keyframes is not None else get_keyframes(src)
         effective_start = snap_to_keyframe(start, kfs)
+        # Add tiny +0.5ms epsilon so FFmpeg input-seek lands on this keyframe instead of jumping back one GOP
+        seek_start = effective_start + 0.0005 if effective_start > 0 else 0.0
 
     effective_duration = max(0.1, end - effective_start)
 
@@ -1167,11 +1170,11 @@ def trim_video(
         "-loglevel",
         "error",
         "-ss",
-        f"{effective_start:.3f}",
+        f"{seek_start:.6f}",
         "-i",
         str(src),
         "-t",
-        f"{effective_duration:.3f}",
+        f"{effective_duration:.6f}",
         "-map",
         "0:v:0",
         "-map",
@@ -1190,7 +1193,8 @@ def trim_video(
         if is_mp4_like:
             cmd.extend(["-movflags", "+faststart"])
     else:
-        # Visually lossless frame-accurate re-encode, keeping original audio untouched
+        # Visually lossless frame-accurate re-encode with sample-accurate audio re-encode
+        # (re-encoding audio prevents A/V desync caused by copying pre-cut AAC packets from the previous keyframe)
         if ext == ".webm":
             cmd.extend(
                 [
@@ -1203,7 +1207,11 @@ def trim_video(
                     "-row-mt",
                     "1",
                     "-c:a",
-                    "copy",
+                    "libopus",
+                    "-b:a",
+                    "192k",
+                    "-avoid_negative_ts",
+                    "make_zero",
                 ]
             )
         else:
@@ -1216,7 +1224,11 @@ def trim_video(
                     "-preset",
                     "fast",
                     "-c:a",
-                    "copy",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-avoid_negative_ts",
+                    "make_zero",
                 ]
             )
             if is_mp4_like:
@@ -1233,19 +1245,6 @@ def trim_video(
         creationflags=SUBPROCESS_FLAGS,
         timeout=300,
     )
-
-    # Edge-case fallback: if precise audio copy fails due to incompatible audio codec in container
-    if res.returncode != 0 and effective_mode == "precise":
-        fallback_cmd = [c if c != "copy" else "aac" for c in cmd]
-        res = subprocess.run(
-            fallback_cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=SUBPROCESS_FLAGS,
-            timeout=300,
-        )
 
     if res.returncode != 0 or not dst.exists():
         raise RuntimeError(
