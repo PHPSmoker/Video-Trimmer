@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import argparse
+import atexit
+import json
 import os
 import shutil
 import socket
@@ -14,16 +17,22 @@ import uvicorn
 
 from app.server import app
 
+ROOT_DIR = Path(__file__).resolve().parent
+PORT_FILE = ROOT_DIR / ".studio_port.json"
+DEFAULT_PORT = 8765
 
-def find_free_port(preferred: int = 8765) -> int:
-    for port in range(preferred, preferred + 20):
+
+def find_free_port(preferred: int = DEFAULT_PORT, span: int = 10) -> int:
+    for port in range(preferred, preferred + span):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
                 s.bind(("127.0.0.1", port))
                 return port
             except OSError:
                 continue
-    return 0
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
 
 
 def find_app_browser() -> str | None:
@@ -42,7 +51,7 @@ def find_app_browser() -> str | None:
 
 def open_when_ready(url: str) -> None:
     health_url = f"{url}/api/health"
-    for _ in range(40):
+    for _ in range(50):
         try:
             with urllib.request.urlopen(health_url, timeout=0.5) as resp:
                 if resp.status == 200:
@@ -64,19 +73,62 @@ def open_when_ready(url: str) -> None:
     webbrowser.open(url)
 
 
+def _write_port_file(port: int, url: str) -> None:
+    payload = {
+        "app": "eventcut-studio",
+        "port": port,
+        "pid": os.getpid(),
+        "url": url,
+        "started_at": round(time.time(), 3),
+    }
+    try:
+        tmp = PORT_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(PORT_FILE)
+    except OSError:
+        pass
+
+
+def _cleanup_port_file() -> None:
+    try:
+        if not PORT_FILE.exists():
+            return
+        data = json.loads(PORT_FILE.read_text(encoding="utf-8"))
+        if data.get("pid") == os.getpid():
+            PORT_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def main() -> None:
-    port = int(os.environ.get("EVENTCUT_PORT", "0")) or find_free_port(8765)
-    url = f"http://127.0.0.1:{port}"
+    parser = argparse.ArgumentParser(description="EventCut Studio — local server launcher")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--no-browser", action="store_true")
+    args, _ = parser.parse_known_args()
+
+    env_port = int(os.environ.get("EVENTCUT_PORT", "0") or "0")
+    requested_port = args.port or env_port
+    port = requested_port if requested_port > 0 else find_free_port(DEFAULT_PORT)
+    url = f"http://{args.host}:{port}"
+
+    _write_port_file(port, url)
+    atexit.register(_cleanup_port_file)
+
     print("=" * 56)
     print("  EventCut Studio — Bezstratne przycinanie filmow")
-    print(f"  Adres lokalny: {url}")
+    print(f"  Adres lokalny / Local URL: {url}")
     print("  Zamknij to okno, aby wylaczyc serwer aplikacji.")
     print("=" * 56)
 
-    if os.environ.get("EVENTCUT_NO_BROWSER") != "1":
+    no_browser = args.no_browser or os.environ.get("EVENTCUT_NO_BROWSER") == "1"
+    if not no_browser:
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
 
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    try:
+        uvicorn.run(app, host=args.host, port=port, log_level="warning")
+    finally:
+        _cleanup_port_file()
 
 
 if __name__ == "__main__":

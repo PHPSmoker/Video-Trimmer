@@ -1,6 +1,7 @@
 @echo off
 setlocal
 title EventCut Studio
+set "PYTHONUTF8=1"
 cd /d "%~dp0"
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
@@ -85,10 +86,17 @@ echo ok> "%DEPS_MARK%"
 goto :check_ffmpeg
 
 :check_ffmpeg
-set "NEED_FFMPEG=0"
-if not exist "%~dp0bin\ffmpeg.exe" set "NEED_FFMPEG=1"
-if not exist "%~dp0bin\ffprobe.exe" set "NEED_FFMPEG=1"
-if "%NEED_FFMPEG%"=="0" goto :launch
+set "FF_FOUND=0"
+call :try_ffmpeg_dir "%~dp0bin"
+if "%FF_FOUND%"=="1" goto :launch
+
+REM Reuse portable FFmpeg from sibling Video Montage Studio installation if present
+call :try_ffmpeg_dir "%~dp0..\apka do montazu\bin"
+if "%FF_FOUND%"=="1" goto :launch
+call :try_ffmpeg_dir "%~dp0..\Video-Montage\bin"
+if "%FF_FOUND%"=="1" goto :launch
+call :try_ffmpeg_dir "%~dp0..\video-montage-studio\bin"
+if "%FF_FOUND%"=="1" goto :launch
 
 where ffmpeg >nul 2>nul
 if errorlevel 1 goto :download_ffmpeg
@@ -102,6 +110,8 @@ echo [FFmpeg] Downloading portable FFmpeg + FFprobe (~80 MB, one-time setup)...
 echo [FFmpeg] Pobieranie przenosnego FFmpeg + FFprobe (jednorazowo)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; New-Item -ItemType Directory -Force -Path '.\bin' | Out-Null; $zip='.\bin\ffmpeg.zip'; Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $zip -UseBasicParsing; Expand-Archive -Path $zip -DestinationPath '.\bin\_tmp' -Force; Get-ChildItem '.\bin\_tmp' -Recurse -Include 'ffmpeg.exe','ffprobe.exe' | Move-Item -Destination '.\bin\' -Force; Remove-Item -Recurse -Force '.\bin\_tmp', $zip"
 if not exist "%~dp0bin\ffmpeg.exe" goto :ffmpeg_failed
+if not exist "%~dp0bin\ffprobe.exe" goto :ffmpeg_failed
+call :try_ffmpeg_dir "%~dp0bin"
 echo [FFmpeg] Ready!
 goto :launch
 
@@ -122,6 +132,16 @@ if errorlevel 1 (
     echo [ERROR] Application exited with an error.
     pause
 )
+exit /b 0
+
+:try_ffmpeg_dir
+set "CAND_DIR=%~1"
+if not exist "%CAND_DIR%\ffmpeg.exe" exit /b 0
+if not exist "%CAND_DIR%\ffprobe.exe" exit /b 0
+set "FFMPEG_PATH=%CAND_DIR%\ffmpeg.exe"
+set "FFPROBE_PATH=%CAND_DIR%\ffprobe.exe"
+set "PATH=%CAND_DIR%;%PATH%"
+set "FF_FOUND=1"
 exit /b 0
 
 :setup_failed

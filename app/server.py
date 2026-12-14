@@ -10,10 +10,13 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -26,6 +29,7 @@ from app.video_engine import (
     SUPPORTED_VIDEO_EXTS,
     build_unique_output_path,
     detect_best_moments,
+    detect_hw_encoder,
     generate_filmstrip,
     generate_thumbnail,
     generate_waveform_peaks,
@@ -42,15 +46,16 @@ MEDIA_CACHE_DIR = CACHE_DIR / "media"
 UPLOAD_CACHE_DIR = CACHE_DIR / "uploads"
 SESSION_FILE = CACHE_DIR / "session.json"
 
+CACHE_MAX_AGE_SECONDS = 7 * 24 * 3600  # 7 days
+CACHE_MAX_BYTES = 500 * 1024 * 1024  # 500 MB
+
 MEDIA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-app = FastAPI(title="EventCut Studio API", version="1.1.1")
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 # In-memory state (local single-user desktop studio)
 CLIPS_LOCK = threading.Lock()
 CLIPS: Dict[str, Dict[str, Any]] = {}
+KEYFRAMES_LOCK = threading.Lock()
 KEYFRAME_CACHE: Dict[str, List[float]] = {}
 JOBS_LOCK = threading.Lock()
 JOBS: Dict[str, Dict[str, Any]] = {}
@@ -63,6 +68,126 @@ def _file_fingerprint(path: Path) -> str:
     st = path.stat()
     raw = f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8", errors="ignore")
     return hashlib.sha1(raw).hexdigest()[:16]
+
+
+def _collect_protected_cache_keys() -> Tuple[Set[str], Set[str]]:
+    """Zbiera aktywne fingerprinty i ścieżki z pamięci oraz session.json, aby nie usuwać używanych plików."""
+    protected_fps: Set[str] = set()
+    protected_paths: Set[str] = set()
+
+    with CLIPS_LOCK:
+        for clip in CLIPS.values():
+            fp = clip.get("fingerprint")
+            if fp:
+                protected_fps.add(str(fp))
+            raw_p = clip.get("path")
+            if raw_p:
+                try:
+                    protected_paths.add(str(Path(raw_p).resolve()).lower())
+                except OSError:
+                    pass
+
+    with SESSION_LOCK:
+        session_items: List[Dict[str, Any]] = []
+        if SESSION_FILE.exists():
+            try:
+                data = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("clips"), list):
+                    session_items = data["clips"]
+            except Exception:
+                session_items = []
+
+    for item in session_items:
+        raw_p = item.get("path") if isinstance(item, dict) else None
+        if not raw_p:
+            continue
+        try:
+            p = Path(raw_p)
+            rp = p.resolve()
+            protected_paths.add(str(rp).lower())
+            if rp.is_file():
+                protected_fps.add(_file_fingerprint(rp))
+        except OSError:
+            continue
+
+    return protected_fps, protected_paths
+
+
+def _cleanup_cache_dirs() -> None:
+    """Sprząta w tle przestarzałe (>7 dni) lub nadmiarowe (>500 MB) pliki z .cache/media i .cache/uploads."""
+    try:
+        now = time.time()
+        protected_fps, protected_paths = _collect_protected_cache_keys()
+
+        unprotected_files: List[Tuple[float, int, Path]] = []
+        protected_bytes = 0
+
+        for cache_root, is_media in ((MEDIA_CACHE_DIR, True), (UPLOAD_CACHE_DIR, False)):
+            if not cache_root.exists():
+                continue
+            try:
+                entries = list(cache_root.iterdir())
+            except OSError:
+                continue
+
+            for entry in entries:
+                try:
+                    if not entry.is_file():
+                        continue
+                    if entry.name == SESSION_FILE.name or entry.suffix.lower() == ".tmp":
+                        continue
+                    st = entry.stat()
+                    is_protected = False
+                    if is_media:
+                        prefix = entry.name.split("_", 1)[0]
+                        if prefix in protected_fps:
+                            is_protected = True
+                    else:
+                        if str(entry.resolve()).lower() in protected_paths:
+                            is_protected = True
+
+                    if is_protected:
+                        protected_bytes += st.st_size
+                        continue
+
+                    if (now - st.st_mtime) > CACHE_MAX_AGE_SECONDS:
+                        try:
+                            entry.unlink()
+                        except OSError:
+                            pass
+                        continue
+
+                    unprotected_files.append((st.st_mtime, st.st_size, entry))
+                except OSError:
+                    continue
+
+        total_bytes = protected_bytes + sum(sz for _, sz, _ in unprotected_files)
+        if total_bytes > CACHE_MAX_BYTES and unprotected_files:
+            unprotected_files.sort(key=lambda item: item[0])  # oldest first
+            for _, sz, path in unprotected_files:
+                if total_bytes <= CACHE_MAX_BYTES:
+                    break
+                try:
+                    path.unlink()
+                    total_bytes -= sz
+                except OSError:
+                    continue
+    except Exception:
+        pass
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    threading.Thread(
+        target=_cleanup_cache_dirs,
+        name="eventcut-cache-cleanup",
+        daemon=True,
+    ).start()
+    yield
+
+
+app = FastAPI(title="EventCut Studio API", version="1.2.0", lifespan=_lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 def _register_single_video(file_path: Path, is_uploaded: bool = False) -> Optional[Dict[str, Any]]:
@@ -200,6 +325,10 @@ class OpenFolderRequest(BaseModel):
     path: str
 
 
+class SendToMontageRequest(BaseModel):
+    output_dir: str
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 @app.get("/")
@@ -211,6 +340,11 @@ def serve_index() -> FileResponse:
 def health_check() -> dict:
     ffmpeg_ok = False
     ffmpeg_version = ""
+    hw_encoder: Dict[str, Any] = {
+        "encoder": "libx264",
+        "is_hw": False,
+        "name": "CPU (libx264)",
+    }
     try:
         ff = get_ffmpeg_path()
         res = subprocess.run(
@@ -223,6 +357,10 @@ def health_check() -> dict:
         if res.returncode == 0:
             ffmpeg_ok = True
             ffmpeg_version = res.stdout.splitlines()[0] if res.stdout else "FFmpeg OK"
+            try:
+                hw_encoder = detect_hw_encoder(ff)
+            except Exception:
+                pass
     except Exception as exc:
         ffmpeg_version = str(exc)
 
@@ -230,6 +368,7 @@ def health_check() -> dict:
         "status": "ok",
         "ffmpeg_ok": ffmpeg_ok,
         "ffmpeg_version": ffmpeg_version,
+        "hw_encoder": hw_encoder,
         "default_output_dir": str(ROOT_DIR / "Eksport"),
     }
 
@@ -244,7 +383,8 @@ def list_clips() -> dict:
 def delete_clip(clip_id: str) -> dict:
     with CLIPS_LOCK:
         removed = CLIPS.pop(clip_id, None)
-    KEYFRAME_CACHE.pop(clip_id, None)
+    with KEYFRAMES_LOCK:
+        KEYFRAME_CACHE.pop(clip_id, None)
     if not removed:
         raise HTTPException(status_code=404, detail="Nie znaleziono klipu.")
     return {"deleted": clip_id}
@@ -254,7 +394,8 @@ def delete_clip(clip_id: str) -> dict:
 def clear_clips() -> dict:
     with CLIPS_LOCK:
         CLIPS.clear()
-    KEYFRAME_CACHE.clear()
+    with KEYFRAMES_LOCK:
+        KEYFRAME_CACHE.clear()
     return {"cleared": True}
 
 
@@ -383,14 +524,41 @@ async def get_clip_filmstrip(clip_id: str) -> FileResponse:
     return FileResponse(out_path, media_type="image/jpeg")
 
 
+def _get_or_load_keyframes(clip: Dict[str, Any]) -> List[float]:
+    clip_id = clip["id"]
+    with KEYFRAMES_LOCK:
+        cached_mem = KEYFRAME_CACHE.get(clip_id)
+    if cached_mem is not None:
+        return cached_mem
+
+    cache_path = MEDIA_CACHE_DIR / f"{clip['fingerprint']}_kf.json"
+    if cache_path.exists():
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                kfs = [float(x) for x in raw]
+                with KEYFRAMES_LOCK:
+                    KEYFRAME_CACHE[clip_id] = kfs
+                return kfs
+        except Exception:
+            pass
+
+    kfs = get_keyframes(clip["path"])
+    try:
+        cache_path.write_text(json.dumps(kfs), encoding="utf-8")
+    except OSError:
+        pass
+    with KEYFRAMES_LOCK:
+        KEYFRAME_CACHE[clip_id] = kfs
+    return kfs
+
+
 @app.get("/api/media/{clip_id}/keyframes")
 async def get_clip_keyframes(clip_id: str) -> dict:
     clip = _get_clip_or_404(clip_id)
-    if clip_id not in KEYFRAME_CACHE:
-        loop = asyncio.get_running_loop()
-        kfs = await loop.run_in_executor(None, get_keyframes, clip["path"])
-        KEYFRAME_CACHE[clip_id] = kfs
-    return {"clip_id": clip_id, "keyframes": KEYFRAME_CACHE[clip_id]}
+    loop = asyncio.get_running_loop()
+    kfs = await loop.run_in_executor(None, _get_or_load_keyframes, clip)
+    return {"clip_id": clip_id, "keyframes": kfs}
 
 
 @app.get("/api/media/{clip_id}/waveform")
@@ -631,6 +799,229 @@ def stream_video(clip_id: str, request: Request):
     )
 
 
+# ── Studio Handoff & Action DNA + Montage Ecosystem Bridge ───────────────────
+
+def _load_cached_moments(fingerprint: str) -> Optional[List[Dict[str, Any]]]:
+    """Odczytuje wyłącznie już policzone momenty z cache dyskowego (bez uruchamiania detekcji)."""
+    if not fingerprint:
+        return None
+    cache_path = MEDIA_CACHE_DIR / f"{fingerprint}_moments_v3.json"
+    if not cache_path.exists():
+        return None
+    try:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(cached, list) and cached:
+            return cached
+    except Exception:
+        return None
+    return None
+
+
+def _normalize_action_reason(reason: Any) -> Optional[str]:
+    if not isinstance(reason, str):
+        return None
+    r = reason.strip()
+    if not r:
+        return None
+    if r == "audio_motion":
+        return "audio+motion"
+    return r
+
+
+def _extract_action_dna(
+    fingerprint: str,
+    trim_start: float,
+    trim_end: float,
+    actual_duration: float,
+) -> Tuple[Optional[float], Optional[str], Optional[float]]:
+    """Wyznacza Action DNA (peak w obrębie przyciętego klipu) z istniejącego cache momentów."""
+    moments = _load_cached_moments(fingerprint)
+    if not moments:
+        return None, None, None
+
+    best_m: Optional[Dict[str, Any]] = None
+    best_score = -1.0
+    for m in moments:
+        if not isinstance(m, dict):
+            continue
+        try:
+            t_val = float(m["time"])
+            score_val = float(m.get("score", 0.0))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if trim_start <= t_val <= trim_end and score_val > best_score:
+            best_score = score_val
+            best_m = m
+
+    if not best_m:
+        return None, None, None
+
+    dur = float(actual_duration) if actual_duration and actual_duration > 0 else max(0.1, trim_end - trim_start)
+    raw_peak = float(best_m["time"]) - float(trim_start)
+    if dur > 0.2:
+        peak_sec = round(min(max(0.1, raw_peak), dur - 0.1), 3)
+    else:
+        peak_sec = round(max(0.0, min(dur, raw_peak)), 3)
+
+    reason = _normalize_action_reason(best_m.get("reason"))
+    score = round(best_score, 3)
+    return peak_sec, reason, score
+
+
+def _write_json_atomic(target: Path, payload: Dict[str, Any]) -> bool:
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{target.name}.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(target)
+        return True
+    except OSError:
+        return False
+
+
+def _write_latest_handoff_pointer(
+    handoff_path: Path,
+    output_dir: Path,
+    clip_count: int,
+    created_at: float,
+) -> None:
+    pointer_payload = {
+        "version": 1,
+        "source_app": "eventcut-studio",
+        "created_at": created_at,
+        "output_dir": str(output_dir),
+        "handoff_path": str(handoff_path),
+        "clip_count": clip_count,
+    }
+    targets: List[Path] = []
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        targets.append(Path(local_app_data) / "StudioEcosystem" / "last_handoff.json")
+    targets.append(Path.home() / ".studio_handoff_latest.json")
+    for p in targets:
+        _write_json_atomic(p, pointer_payload)
+
+
+def _write_studio_handoff_files(
+    items_snapshot: List[Dict[str, Any]],
+    output_dirs: List[str],
+) -> Optional[Path]:
+    """Zapisuje .studio_handoff.json w folderze wyjściowym oraz wskaźnik najnowszego handoffu."""
+    by_dir: Dict[Path, List[Dict[str, Any]]] = {}
+    for it in items_snapshot:
+        if it.get("status") != "done":
+            continue
+        res = it.get("result") or {}
+        out_raw = res.get("output_path")
+        if not out_raw:
+            continue
+        out_p = Path(out_raw)
+        if not out_p.exists():
+            continue
+        out_dir = out_p.parent.resolve()
+        dur = round(float(res.get("actual_duration") or max(0.0, float(it.get("end", 0.0)) - float(it.get("start", 0.0)))), 3)
+        peak_sec, reason, score = _extract_action_dna(
+            fingerprint=str(it.get("fingerprint") or ""),
+            trim_start=float(it.get("start", 0.0)),
+            trim_end=float(it.get("end", 0.0)),
+            actual_duration=dur,
+        )
+        clip_entry: Dict[str, Any] = {
+            "path": str(out_p.resolve()),
+            "filename": out_p.name,
+            "duration": dur,
+            "action_peak_sec": peak_sec,
+            "action_reason": reason,
+            "action_score": score,
+        }
+        by_dir.setdefault(out_dir, []).append(clip_entry)
+
+    if not by_dir:
+        return None
+
+    created_at = round(time.time(), 3)
+    written_by_dir: Dict[str, Tuple[Path, Path, int]] = {}
+    for out_dir, clips_entries in by_dir.items():
+        handoff_file = out_dir / ".studio_handoff.json"
+        payload = {
+            "version": 1,
+            "source_app": "eventcut-studio",
+            "created_at": created_at,
+            "output_dir": str(out_dir),
+            "clips": clips_entries,
+        }
+        if _write_json_atomic(handoff_file, payload):
+            written_by_dir[str(out_dir).lower()] = (handoff_file, out_dir, len(clips_entries))
+
+    if not written_by_dir:
+        return None
+
+    primary: Optional[Tuple[Path, Path, int]] = None
+    if output_dirs:
+        try:
+            key = str(Path(output_dirs[0]).resolve()).lower()
+            primary = written_by_dir.get(key)
+        except OSError:
+            primary = None
+    if primary is None:
+        primary = next(iter(written_by_dir.values()))
+
+    handoff_file, primary_dir, count = primary
+    _write_latest_handoff_pointer(handoff_file, primary_dir, count, created_at)
+    return handoff_file
+
+
+def _find_montage_app_dir() -> Optional[Path]:
+    candidates: List[Path] = []
+    env_dir = os.environ.get("MONTAGE_APP_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir.strip().strip('"')))
+
+    parent = ROOT_DIR.parent
+    for name in ("apka do montazu", "Video-Montage", "video-montage-studio", "Video Montage Studio"):
+        candidates.append(parent / name)
+
+    if os.name == "nt":
+        candidates.append(Path(r"D:\apka do montazu"))
+
+    seen: Set[str] = set()
+    for cand in candidates:
+        try:
+            resolved = cand.expanduser().resolve()
+        except OSError:
+            continue
+        key = str(resolved).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if resolved.is_dir() and (resolved / "run.py").is_file():
+            return resolved
+    return None
+
+
+def _get_running_montage_url(montage_dir: Path) -> Optional[str]:
+    port_file = montage_dir / ".studio_port.json"
+    if not port_file.is_file():
+        return None
+    try:
+        data = json.loads(port_file.read_text(encoding="utf-8"))
+        url = str(data.get("url") or "").strip().rstrip("/")
+    except Exception:
+        return None
+
+    if not url or not (url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:")):
+        return None
+
+    try:
+        req = urllib.request.Request(f"{url}/api/status", method="GET")
+        with urllib.request.urlopen(req, timeout=1.0) as resp:
+            if resp.status == 200:
+                return url
+    except Exception:
+        return None
+    return None
+
+
 # ── Batch Export Runner ──────────────────────────────────────────────────────
 
 def _run_export_job(job_id: str, req: ExportStartRequest) -> None:
@@ -672,7 +1063,7 @@ def _run_export_job(job_id: str, req: ExportStartRequest) -> None:
             )
 
             need_kfs = req.snap_keyframe or req.mode == "smart"
-            kfs = KEYFRAME_CACHE.get(item.clip_id) if need_kfs else None
+            kfs = _get_or_load_keyframes(clip) if need_kfs else None
             result = trim_video(
                 input_path=src_path,
                 output_path=out_path,
@@ -721,6 +1112,17 @@ def _run_export_job(job_id: str, req: ExportStartRequest) -> None:
                 pass
 
     with JOBS_LOCK:
+        items_snapshot = [dict(it) for it in JOBS[job_id]["items"].values()]
+        output_dirs_snapshot = list(JOBS[job_id]["output_dirs"])
+        succeeded_count = JOBS[job_id]["succeeded"]
+
+    if succeeded_count > 0:
+        try:
+            _write_studio_handoff_files(items_snapshot, output_dirs_snapshot)
+        except Exception:
+            pass
+
+    with JOBS_LOCK:
         JOBS[job_id]["status"] = "completed"
         JOBS[job_id]["elapsed_ms"] = int((time.perf_counter() - t_start) * 1000)
 
@@ -737,6 +1139,7 @@ def start_export(req: ExportStartRequest) -> dict:
             clip = CLIPS.get(it.clip_id)
             items_state[it.clip_id] = {
                 "clip_id": it.clip_id,
+                "fingerprint": clip.get("fingerprint") if clip else None,
                 "name": clip["name"] if clip else it.clip_id,
                 "source_path": clip["path"] if clip else None,
                 "is_uploaded": bool(clip.get("is_uploaded")) if clip else True,
@@ -775,13 +1178,21 @@ def start_export(req: ExportStartRequest) -> dict:
     return {"job_id": job_id}
 
 
+def _snapshot_job(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Lekki, bezpieczny wątkowo snapshot zadania eksportu (bez kosztownej serializacji JSON)."""
+    snap = dict(job)
+    snap["output_dirs"] = list(job["output_dirs"])
+    snap["items"] = {cid: dict(it) for cid, it in job["items"].items()}
+    return snap
+
+
 @app.get("/api/export/status/{job_id}")
 def export_status(job_id: str) -> dict:
     with JOBS_LOCK:
         job = JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Nie znaleziono zadania eksportu.")
-        return json.loads(json.dumps(job))
+        return _snapshot_job(job)
 
 
 @app.post("/api/export/recycle-originals/{job_id}")
@@ -838,8 +1249,11 @@ async def recycle_export_originals(job_id: str) -> dict:
             cid = path_to_clip_id.get(str(Path(moved_str).resolve()).lower())
             if cid:
                 CLIPS.pop(cid, None)
-                KEYFRAME_CACHE.pop(cid, None)
                 removed_clip_ids.append(cid)
+    if removed_clip_ids:
+        with KEYFRAMES_LOCK:
+            for cid in removed_clip_ids:
+                KEYFRAME_CACHE.pop(cid, None)
 
     with JOBS_LOCK:
         job = JOBS.get(job_id)
@@ -871,6 +1285,102 @@ def open_folder(req: OpenFolderRequest) -> dict:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Nie udało się otworzyć folderu: {exc}")
     return {"opened": str(target)}
+
+
+@app.get("/api/ecosystem/montage-status")
+async def montage_ecosystem_status() -> dict:
+    def _check() -> dict:
+        montage_dir = _find_montage_app_dir()
+        if not montage_dir:
+            return {"available": False, "running": False, "url": None}
+        url = _get_running_montage_url(montage_dir)
+        return {"available": True, "running": bool(url), "url": url}
+
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _check)
+
+
+@app.post("/api/ecosystem/send-to-montage")
+async def send_to_montage(req: SendToMontageRequest) -> dict:
+    raw_dir = (req.output_dir or "").strip().strip('"')
+    if not raw_dir:
+        raise HTTPException(status_code=400, detail="Nie podano folderu wyjściowego.")
+    target_dir = Path(raw_dir).expanduser()
+    if not target_dir.exists() or not target_dir.is_dir():
+        raise HTTPException(status_code=400, detail="Podany folder wyjściowy nie istnieje.")
+    resolved_target = str(target_dir.resolve())
+
+    def _dispatch() -> dict:
+        montage_dir = _find_montage_app_dir()
+        if not montage_dir:
+            raise HTTPException(
+                status_code=404,
+                detail="Nie znaleziono instalacji Video Montage Studio.",
+            )
+
+        url = _get_running_montage_url(montage_dir)
+        if url:
+            body = json.dumps({"directory": resolved_target}).encode("utf-8")
+            http_req = urllib.request.Request(
+                f"{url}/api/handoff/import",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(http_req, timeout=10.0) as resp:
+                    if 200 <= resp.status < 300:
+                        return {"ok": True, "mode": "live", "url": url}
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Video Montage Studio zwróciło kod HTTP {resp.status}.",
+                    )
+            except HTTPException:
+                raise
+            except urllib.error.HTTPError as exc:
+                err_msg = exc.reason or f"HTTP {exc.code}"
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Błąd importu w Video Montage Studio: {err_msg}",
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Nie udało się przekazać klipów do Video Montage Studio: {exc}",
+                )
+
+        venv_py = montage_dir / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        py_bin = str(venv_py) if venv_py.is_file() else sys.executable
+        cmd = [py_bin, str(montage_dir / "run.py"), "--import-dir", resolved_target]
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+
+        popen_kwargs: Dict[str, Any] = {
+            "cwd": str(montage_dir),
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "close_fds": True,
+        }
+        if os.name == "nt":
+            detached_flag = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            new_group_flag = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            popen_kwargs["creationflags"] = detached_flag | new_group_flag
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        try:
+            subprocess.Popen(cmd, **popen_kwargs)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Nie udało się uruchomić Video Montage Studio: {exc}",
+            )
+        return {"ok": True, "mode": "launched", "url": None}
+
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _dispatch)
 
 
 if __name__ == "__main__":

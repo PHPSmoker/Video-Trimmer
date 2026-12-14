@@ -4,6 +4,8 @@
   const { t, getLang, setLang, onLangChange, applyStaticTranslations, formatVideoCount } =
     window.I18N;
 
+  const SESSION_CACHE_KEY = "eventcut_session_v1";
+
   // ── App State ─────────────────────────────────────────────────────────────
   const state = {
     clips: [], // { id, name, path, dir, ext, meta, start, end, selected, reviewed, keyframes, waveform }
@@ -19,6 +21,9 @@
     lastExportJob: null,
     lastExportJobId: null,
     engineState: "ok", // "ok" | "no_ffmpeg" | "offline"
+    hwEncoder: null, // { encoder, is_hw, name }
+    montageAvailable: false,
+    isSendingToMontage: false,
     isLoadingDialog: false,
     isDetectingBest: false,
     sessionSaveTimer: null,
@@ -31,6 +36,7 @@
   const els = {
     engineStatusBadge: $("engineStatusBadge"),
     engineStatusText: $("engineStatusText"),
+    hwEncoderBadge: $("hwEncoderBadge"),
     langSwitch: $("langSwitch"),
     headerClipCount: $("headerClipCount"),
     queueCountBadge: $("queueCountBadge"),
@@ -103,9 +109,10 @@
     btnApplyBatch: $("btnApplyBatch"),
     applyBatchCount: $("applyBatchCount"),
 
-    modeCardLossless: $("modeCardLossless"),
-    modeCardSmart: $("modeCardSmart"),
-    modeCardPrecise: $("modeCardPrecise"),
+    modeSegLossless: $("modeSegLossless"),
+    modeSegSmart: $("modeSegSmart"),
+    modeSegPrecise: $("modeSegPrecise"),
+    modeActiveDesc: $("modeActiveDesc"),
     snapKeyframeBox: $("snapKeyframeBox"),
     chkSnapKeyframe: $("chkSnapKeyframe"),
 
@@ -115,13 +122,13 @@
     btnPickOutputDir: $("btnPickOutputDir"),
     inputSuffix: $("inputSuffix"),
     outputNamePreview: $("outputNamePreview"),
+    outputSummarySuffix: $("outputSummarySuffix"),
     chkOverwrite: $("chkOverwrite"),
 
     exportReadyLabel: $("exportReadyLabel"),
     exportModeIndicator: $("exportModeIndicator"),
     btnMainExport: $("btnMainExport"),
     mainExportCount: $("mainExportCount"),
-    btnTopExport: $("btnTopExport"),
 
     btnPickFiles: $("btnPickFiles"),
     btnPickFolder: $("btnPickFolder"),
@@ -150,6 +157,8 @@
     btnCloseExportModal: $("btnCloseExportModal"),
     btnExportModalDone: $("btnExportModalDone"),
     btnOpenOutputFolder: $("btnOpenOutputFolder"),
+    btnOpenInMontage: $("btnOpenInMontage"),
+    btnOpenInMontageText: $("btnOpenInMontageText"),
 
     shortcutsModal: $("shortcutsModal"),
     btnCloseShortcuts: $("btnCloseShortcuts"),
@@ -229,6 +238,29 @@
     }
   }
 
+  function renderHwEncoderBadge() {
+    const badge = els.hwEncoderBadge;
+    if (!badge) return;
+    const hw = state.hwEncoder;
+    if (!hw || state.engineState !== "ok") {
+      badge.classList.add("hidden");
+      return;
+    }
+    const enc = String(hw.encoder || "").toLowerCase();
+    let shortLabel = "CPU";
+    if (enc.includes("nvenc")) shortLabel = "NVENC";
+    else if (enc.includes("qsv")) shortLabel = "QSV";
+    else if (enc.includes("amf")) shortLabel = "AMF";
+
+    const isHw = !!hw.is_hw;
+    badge.textContent = shortLabel;
+    badge.classList.toggle("is-hw", isHw);
+    badge.classList.remove("hidden");
+    badge.title = isHw
+      ? t("hw_encoder_gpu_title", { name: hw.name || shortLabel })
+      : t("hw_encoder_cpu_title", { name: hw.name || "CPU (libx264)" });
+  }
+
   function renderOutputDirDisplay() {
     if (state.outputDir) {
       els.outputDirDisplay.textContent = state.outputDir;
@@ -299,8 +331,45 @@
     };
   }
 
+  function writeLocalSessionCache(payload) {
+    try {
+      const statesByPath = {};
+      for (const c of payload.clips || []) {
+        if (c.path) {
+          statesByPath[c.path.toLowerCase()] = {
+            start: c.start,
+            end: c.end,
+            selected: c.selected,
+            reviewed: c.reviewed,
+          };
+        }
+      }
+      localStorage.setItem(
+        SESSION_CACHE_KEY,
+        JSON.stringify({
+          active_path: payload.active_path || null,
+          settings: payload.settings || {},
+          states_by_path: statesByPath,
+        })
+      );
+    } catch (_) {}
+  }
+
+  function readLocalSessionCache() {
+    try {
+      const raw = localStorage.getItem(SESSION_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function scheduleSessionSave() {
     if (state.isRestoringSession) return;
+    const payload = buildSessionPayload();
+    writeLocalSessionCache(payload);
     if (state.sessionSaveTimer) clearTimeout(state.sessionSaveTimer);
     state.sessionSaveTimer = setTimeout(() => {
       state.sessionSaveTimer = null;
@@ -361,47 +430,73 @@
 
   async function initHealthCheck() {
     try {
-      const data = await apiJson("/api/health");
+      const [data, montageStatus] = await Promise.all([
+        apiJson("/api/health"),
+        apiJson("/api/ecosystem/montage-status").catch(() => ({
+          available: false,
+          running: false,
+          url: null,
+        })),
+      ]);
       state.defaultOutputDir = data.default_output_dir || "";
+      state.hwEncoder = data.hw_encoder || null;
+      state.montageAvailable = !!(montageStatus && montageStatus.available);
       if (!data.ffmpeg_ok) {
         state.engineState = "no_ffmpeg";
         renderEngineBadge();
+        renderHwEncoderBadge();
         showToast(t("toast_no_ffmpeg"), "error", 6000);
       } else {
         state.engineState = "ok";
         renderEngineBadge();
+        renderHwEncoderBadge();
       }
 
       state.isRestoringSession = true;
       try {
-        const [existing, saved] = await Promise.all([
-          apiJson("/api/clips"),
-          apiJson("/api/session/restore").catch(() => ({
-            clips: [],
-            states_by_path: {},
-            active_path: null,
-            settings: {},
-          })),
-        ]);
+        const existing = await apiJson("/api/clips");
+        const hasServerClips = !!(existing.clips && existing.clips.length > 0);
 
-        applySavedSettings(saved.settings);
-
-        const statesByPath = saved.states_by_path || {};
-        const restoredClips =
-          existing.clips && existing.clips.length > 0 ? existing.clips : saved.clips || [];
-
-        if (restoredClips.length > 0) {
-          ingestBackendClips(restoredClips, false, statesByPath);
-          if (saved.active_path) {
+        if (hasServerClips) {
+          // Fast reload (F5): skip /api/session/restore when server already holds clips in memory
+          const cached = readLocalSessionCache() || {};
+          applySavedSettings(cached.settings);
+          ingestBackendClips(existing.clips, false, cached.states_by_path || {});
+          if (cached.active_path) {
             const match = state.clips.find(
-              (c) => c.path.toLowerCase() === saved.active_path.toLowerCase()
+              (c) => c.path.toLowerCase() === cached.active_path.toLowerCase()
             );
             if (match && match.id !== state.activeId) {
               selectClip(match.id);
             }
           }
-          if ((!existing.clips || existing.clips.length === 0) && state.clips.length > 0) {
-            showToast(t("toast_session_restored", { n: state.clips.length }), "info", 3000);
+        } else {
+          const saved = await apiJson("/api/session/restore").catch(() => ({
+            clips: [],
+            states_by_path: {},
+            active_path: null,
+            settings: {},
+          }));
+
+          applySavedSettings(saved.settings);
+
+          const statesByPath = saved.states_by_path || {};
+          const restoredClips = saved.clips || [];
+
+          if (restoredClips.length > 0) {
+            ingestBackendClips(restoredClips, false, statesByPath);
+            if (saved.active_path) {
+              const match = state.clips.find(
+                (c) => c.path.toLowerCase() === saved.active_path.toLowerCase()
+              );
+              if (match && match.id !== state.activeId) {
+                selectClip(match.id);
+              }
+            }
+            if (state.clips.length > 0) {
+              writeLocalSessionCache(buildSessionPayload());
+              showToast(t("toast_session_restored", { n: state.clips.length }), "info", 3000);
+            }
           }
         }
       } finally {
@@ -410,6 +505,7 @@
     } catch (err) {
       state.engineState = "offline";
       renderEngineBadge();
+      renderHwEncoderBadge();
     }
   }
 
@@ -777,7 +873,6 @@
 
     els.btnApplyBatch.disabled = selected === 0 || state.isDetectingBest;
     els.btnMainExport.disabled = selected === 0;
-    els.btnTopExport.disabled = selected === 0;
 
     const mode = getExportMode();
     if (mode === "lossless") {
@@ -796,6 +891,9 @@
   function updateFilenamePreview() {
     const active = getActiveClip() || state.clips[0];
     const suffix = els.inputSuffix.value || "";
+    if (els.outputSummarySuffix) {
+      els.outputSummarySuffix.textContent = suffix || t("suffix_none");
+    }
     if (!active) {
       els.outputNamePreview.textContent = `event_01${suffix}.mp4`;
       return;
@@ -1711,12 +1809,22 @@
     const isSmart = mode === "smart";
     const isPrecise = mode === "precise";
 
-    els.modeCardLossless.classList.toggle("active", isLossless);
-    els.modeCardSmart.classList.toggle("active", isSmart);
-    els.modeCardSmart.classList.toggle("smart-active", isSmart);
-    els.modeCardPrecise.classList.toggle("active", isPrecise);
-    els.modeCardPrecise.classList.toggle("precise-active", isPrecise);
+    els.modeSegLossless.classList.toggle("active", isLossless);
+    els.modeSegSmart.classList.toggle("active", isSmart);
+    els.modeSegSmart.classList.toggle("smart-active", isSmart);
+    els.modeSegPrecise.classList.toggle("active", isPrecise);
+    els.modeSegPrecise.classList.toggle("precise-active", isPrecise);
     els.snapKeyframeBox.classList.toggle("hidden", !isLossless);
+
+    if (els.modeActiveDesc) {
+      if (isLossless) {
+        els.modeActiveDesc.textContent = t("mode_brief_lossless");
+      } else if (isSmart) {
+        els.modeActiveDesc.textContent = t("mode_brief_smart");
+      } else {
+        els.modeActiveDesc.textContent = t("mode_brief_precise");
+      }
+    }
     updateGlobalCounters();
   }
 
@@ -1826,6 +1934,13 @@
     els.recycleDoneBanner.classList.add("hidden");
     els.btnTrashOriginals.classList.add("hidden");
     els.btnOpenOutputFolder.classList.add("hidden");
+    if (els.btnOpenInMontage) {
+      els.btnOpenInMontage.classList.add("hidden");
+      els.btnOpenInMontage.disabled = false;
+      if (els.btnOpenInMontageText) {
+        els.btnOpenInMontageText.textContent = t("modal_open_montage");
+      }
+    }
     els.exportResultsList.innerHTML = "";
     state.lastOutputDir = "";
   }
@@ -1923,6 +2038,12 @@
       if (job.output_dirs && job.output_dirs.length > 0) {
         state.lastOutputDir = job.output_dirs[0];
         els.btnOpenOutputFolder.classList.remove("hidden");
+        if (els.btnOpenInMontage) {
+          els.btnOpenInMontage.classList.toggle(
+            "hidden",
+            !(state.montageAvailable && job.succeeded > 0)
+          );
+        }
       }
 
       // Show safe Recycle Bin button when original disk files were successfully exported
@@ -1954,9 +2075,11 @@
 
   onLangChange(() => {
     renderEngineBadge();
+    renderHwEncoderBadge();
     renderOutputDirDisplay();
     renderQueue();
-    updateGlobalCounters();
+    syncModeCards();
+    updateFilenamePreview();
     const active = getActiveClip();
     if (active) {
       renderActiveClipMetaTags(active);
@@ -1984,7 +2107,6 @@
   });
 
   els.btnMainExport.addEventListener("click", startBatchExport);
-  els.btnTopExport.addEventListener("click", startBatchExport);
 
   // Reviewed & timeline tool buttons
   els.btnMarkReviewed.addEventListener("click", () => {
@@ -2185,6 +2307,40 @@
       showToast(err.message, "error");
     }
   });
+
+  if (els.btnOpenInMontage) {
+    els.btnOpenInMontage.addEventListener("click", async () => {
+      if (!state.lastOutputDir || state.isSendingToMontage) return;
+      state.isSendingToMontage = true;
+      els.btnOpenInMontage.disabled = true;
+      if (els.btnOpenInMontageText) {
+        els.btnOpenInMontageText.textContent = t("modal_sending_montage");
+      }
+      try {
+        const res = await apiJson("/api/ecosystem/send-to-montage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ output_dir: state.lastOutputDir }),
+        });
+        if (res.mode === "live") {
+          showToast(t("toast_montage_live"), "success", 3600);
+          if (res.url) {
+            window.open(res.url, "_blank", "noopener");
+          }
+        } else {
+          showToast(t("toast_montage_launched"), "success", 4200);
+        }
+      } catch (err) {
+        showToast(t("toast_montage_err", { err: err.message }), "error", 4800);
+      } finally {
+        state.isSendingToMontage = false;
+        els.btnOpenInMontage.disabled = false;
+        if (els.btnOpenInMontageText) {
+          els.btnOpenInMontageText.textContent = t("modal_open_montage");
+        }
+      }
+    });
+  }
 
   els.btnShortcuts.addEventListener("click", () => els.shortcutsModal.classList.remove("hidden"));
   els.btnCloseShortcuts.addEventListener("click", () => els.shortcutsModal.classList.add("hidden"));

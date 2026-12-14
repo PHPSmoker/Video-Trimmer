@@ -1,7 +1,8 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "eventcut_lang";
+  const STORAGE_KEY = "studio_lang";
+  const LEGACY_STORAGE_KEY = "eventcut_lang";
 
   const TRANSLATIONS = {
     pl: {
@@ -9,6 +10,8 @@
       engine_ok: "100% Bezstratny • FFmpeg",
       engine_no_ffmpeg: "Brak FFmpeg!",
       engine_offline: "Brak połączenia z backendem",
+      hw_encoder_gpu_title: "Sprzętowy enkoder GPU: {name} (Smart Cut i Co do klatki)",
+      hw_encoder_cpu_title: "Enkoder programowy: {name} (tryb Bezstratny nie rekompresuje)",
 
       btn_add_files: "Dodaj filmy",
       btn_add_files_title: "Wybierz wiele filmów z dysku (bez kopiowania)",
@@ -108,11 +111,19 @@
       batch_detecting_best: "Szukanie najlepszych momentów...",
 
       quality_title: "Jakość i silnik cięcia",
+      mode_seg_lossless: "Bezstratny",
+      mode_seg_smart: "Smart Cut",
+      mode_seg_precise: "Co do klatki",
+      mode_brief_lossless: "0% straty • kopia bit w bit bez rekompresji (~0.1s/film).",
+      mode_brief_smart: "~95% copy • rekompresuje tylko start do I-frame (0.01s).",
+      mode_brief_precise: "0.01s • pełna precyzja H.264 + zsynchronizowane audio.",
       mode_lossless_title: "100% Bezstratny (Stream Copy)",
       mode_lossless_pill: "0% straty",
       mode_lossless_desc:
         "Kopiuje oryginalne strumienie wideo i audio bez rekompresji. Jakość identyczna co do bita, błyskawiczny zapis (~0.1s/film).",
       snap_kf_label: "Wyrównaj początek do klatki kluczowej (I-frame)",
+      snap_kf_short: "Wyrównaj start do I-frame",
+      snap_kf_short_hint: "Zapobiega czarnym/zamrożonym klatkom na początku (±0.2–1.5s).",
       snap_kf_hint:
         "Zapobiega czarnym/zamrożonym pierwszym klatkom przy cięciu bezstratnym. Długość może się różnić o 0.2–1.5s w zależności od klipu.",
       mode_smart_title: "Hybrydowy — Smart Cut",
@@ -125,6 +136,8 @@
         "Dokładne cięcie niezależnie od klatek kluczowych (H.264 CRF 15 — nieodróżnialne od oryginału, idealnie zsynchronizowany dźwięk AAC).",
 
       output_title: "Zapis plików",
+      output_options_summary: "Opcje zapisu",
+      suffix_none: "brak",
       output_subfolder_html:
         "Zapisz w podfolderze <code>Przyciete</code> obok oryginałów",
       output_subfolder_name: "Przyciete",
@@ -155,6 +168,8 @@
       modal_export_warn: "Zakończono z ostrzeżeniami",
       modal_close: "Zamknij",
       modal_open_folder: "Otwórz folder z wynikami",
+      modal_open_montage: "Zmontuj w Montage Studio",
+      modal_sending_montage: "Wysyłanie...",
       btn_trash_originals: "Przenieś oryginały do Kosza ({size})",
       recycle_confirm_prompt:
         "Czy na pewno przenieść {n} oryginalny(ch) plik(ów) ({size}) do Kosza Windows? Przycięte kopie są już bezpiecznie zapisane na dysku.",
@@ -221,6 +236,9 @@
       toast_lost_status: "Utracono status eksportu: {err}",
       toast_set_in: "Ustawiono początek (IN) na {t}s",
       toast_set_out: "Ustawiono koniec (OUT) na {t}s",
+      toast_montage_live: "Wysłano klipy do Video Montage Studio!",
+      toast_montage_launched: "Uruchamiam Video Montage Studio z przyciętymi klipami...",
+      toast_montage_err: "Nie udało się wysłać do Montage Studio: {err}",
       server_err: "Błąd serwera ({status})",
     },
 
@@ -229,6 +247,8 @@
       engine_ok: "100% Lossless • FFmpeg",
       engine_no_ffmpeg: "FFmpeg missing!",
       engine_offline: "Backend disconnected",
+      hw_encoder_gpu_title: "Hardware GPU encoder: {name} (Smart Cut & Frame-accurate)",
+      hw_encoder_cpu_title: "Software encoder: {name} (Lossless mode uses zero re-encoding)",
 
       btn_add_files: "Add videos",
       btn_add_files_title: "Pick multiple video files from disk (zero-copy)",
@@ -328,11 +348,19 @@
       batch_detecting_best: "Finding best moments...",
 
       quality_title: "Quality & Cut Engine",
+      mode_seg_lossless: "Lossless",
+      mode_seg_smart: "Smart Cut",
+      mode_seg_precise: "Frame-accurate",
+      mode_brief_lossless: "0% loss • bit-for-bit stream copy without re-encoding (~0.1s/clip).",
+      mode_brief_smart: "~95% copy • re-encodes only the start up to I-frame (0.01s).",
+      mode_brief_precise: "0.01s • exact frame accuracy (H.264 + synced audio).",
       mode_lossless_title: "100% Lossless (Stream Copy)",
       mode_lossless_pill: "0% loss",
       mode_lossless_desc:
         "Copies original video & audio streams without re-encoding. Bit-identical quality and instant export (~0.1s/clip).",
       snap_kf_label: "Snap start point to nearest keyframe (I-frame)",
+      snap_kf_short: "Snap start to I-frame",
+      snap_kf_short_hint: "Prevents black/frozen lead-in frames (±0.2–1.5s).",
       snap_kf_hint:
         "Prevents black or frozen lead-in frames during lossless cutting. Resulting length may vary by 0.2–1.5s depending on keyframe spacing.",
       mode_smart_title: "Hybrid — Smart Cut",
@@ -345,6 +373,8 @@
         "Exact frame cutting regardless of keyframes (H.264 CRF 15 — visually indistinguishable, sample-accurate synced audio).",
 
       output_title: "Output Files",
+      output_options_summary: "Save options",
+      suffix_none: "none",
       output_subfolder_html:
         "Save in <code>Trimmed</code> subfolder next to originals",
       output_subfolder_name: "Trimmed",
@@ -375,6 +405,8 @@
       modal_export_warn: "Finished with warnings",
       modal_close: "Close",
       modal_open_folder: "Open output folder",
+      modal_open_montage: "Open in Montage Studio",
+      modal_sending_montage: "Sending...",
       btn_trash_originals: "Move originals to Recycle Bin ({size})",
       recycle_confirm_prompt:
         "Move {n} original source file(s) ({size}) to the Windows Recycle Bin? Your trimmed outputs are already safely saved on disk.",
@@ -440,6 +472,9 @@
       toast_lost_status: "Lost export status: {err}",
       toast_set_in: "Set start (IN) to {t}s",
       toast_set_out: "Set end (OUT) to {t}s",
+      toast_montage_live: "Sent clips to Video Montage Studio!",
+      toast_montage_launched: "Launching Video Montage Studio with your trimmed clips...",
+      toast_montage_err: "Could not send to Montage Studio: {err}",
       server_err: "Server error ({status})",
     },
   };
@@ -448,6 +483,12 @@
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved === "pl" || saved === "en") return saved;
+      const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy === "pl" || legacy === "en") {
+        localStorage.setItem(STORAGE_KEY, legacy);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        return legacy;
+      }
     } catch (_) {}
     const browserLang = (navigator.language || "en").toLowerCase();
     return browserLang.startsWith("pl") ? "pl" : "en";

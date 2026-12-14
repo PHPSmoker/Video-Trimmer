@@ -9,8 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -34,10 +37,49 @@ SUPPORTED_VIDEO_EXTS = {
 SUBPROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
+def _candidate_bin_dirs() -> List[Path]:
+    dirs: List[Path] = [BIN_DIR]
+    exe_ext = ".exe" if os.name == "nt" else ""
+    parent = ROOT_DIR.parent
+
+    explicit_siblings = [
+        parent / "apka do montazu" / "bin",
+        parent / "Video-Montage" / "bin",
+        parent / "Video Montage Studio" / "bin",
+    ]
+    for cand in explicit_siblings:
+        if cand not in dirs and (cand / f"ffmpeg{exe_ext}").is_file():
+            dirs.append(cand)
+
+    try:
+        for sibling in parent.iterdir():
+            if sibling.is_dir():
+                cand = sibling / "bin"
+                if cand not in dirs and (cand / f"ffmpeg{exe_ext}").is_file():
+                    dirs.append(cand)
+    except OSError:
+        pass
+
+    if os.name == "nt":
+        dirs.extend(
+            [
+                Path(r"C:\ffmpeg\bin"),
+                Path(r"C:\Program Files\ffmpeg\bin"),
+                Path(r"C:\Program Files\ShareX"),
+            ]
+        )
+    return dirs
+
+
 def get_ffmpeg_path() -> str:
-    local = BIN_DIR / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
-    if local.exists():
-        return str(local)
+    env_ff = os.environ.get("FFMPEG_PATH")
+    if env_ff and Path(env_ff).is_file():
+        return env_ff
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    for d in _candidate_bin_dirs():
+        cand = d / exe
+        if cand.is_file():
+            return str(cand)
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -47,15 +89,101 @@ def get_ffmpeg_path() -> str:
 
 
 def get_ffprobe_path() -> str:
-    local = BIN_DIR / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
-    if local.exists():
-        return str(local)
+    env_fp = os.environ.get("FFPROBE_PATH")
+    if env_fp and Path(env_fp).is_file():
+        return env_fp
+    exe = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+    for d in _candidate_bin_dirs():
+        cand = d / exe
+        if cand.is_file():
+            return str(cand)
     found = shutil.which("ffprobe")
     if found:
         return found
+    # Sprawdź ffprobe obok znalezionego ffmpeg
+    try:
+        sibling = Path(get_ffmpeg_path()).parent / exe
+        if sibling.is_file():
+            return str(sibling)
+    except FileNotFoundError:
+        pass
     raise FileNotFoundError(
         "Nie znaleziono FFprobe. Umieść ffprobe.exe w folderze bin/ lub zainstaluj FFmpeg w PATH."
     )
+
+
+@lru_cache(maxsize=4)
+def _detect_hw_encoder_cached(ffmpeg_bin: str) -> tuple[str, bool, str]:
+    """Jednorazowy test 1-klatkowy sprzętowych enkoderów H.264 (NVENC -> QSV -> AMF -> libx264)."""
+    candidates = [
+        ("h264_nvenc", "NVIDIA NVENC", ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "16", "-b:v", "0"]),
+        ("h264_qsv", "Intel QuickSync (QSV)", ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "16"]),
+        ("h264_amf", "AMD AMF", ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "16", "-qp_p", "16"]),
+    ]
+    for enc_id, friendly, enc_flags in candidates:
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=256x256:r=25:d=0.04",
+            "-frames:v",
+            "1",
+            *enc_flags,
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=4,
+                creationflags=SUBPROCESS_FLAGS,
+            )
+            if res.returncode == 0:
+                return enc_id, True, friendly
+        except Exception:
+            continue
+    return "libx264", False, "CPU (libx264)"
+
+
+def detect_hw_encoder(ffmpeg_bin: Optional[str] = None) -> Dict[str, Any]:
+    """Wykrywa (i cachuje) najszybszy dostępny sprzętowy enkoder H.264 z fallbackiem na libx264."""
+    ff = ffmpeg_bin or get_ffmpeg_path()
+    enc, is_hw, name = _detect_hw_encoder_cached(ff)
+    return {"encoder": enc, "is_hw": is_hw, "name": name}
+
+
+def _build_hw_h264_flags(enc: str, profile: Optional[str] = None, for_smart_head: bool = False) -> List[str]:
+    if enc == "h264_nvenc":
+        flags = ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "16", "-b:v", "0"]
+        if profile in ("baseline", "main", "high"):
+            flags.extend(["-profile:v", profile])
+        if for_smart_head:
+            flags.extend(["-aud", "1"])
+        return flags
+    if enc == "h264_qsv":
+        flags = ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "16"]
+        if profile in ("baseline", "main", "high"):
+            flags.extend(["-profile:v", profile])
+        if for_smart_head:
+            flags.extend(["-aud", "1"])
+        return flags
+    if enc == "h264_amf":
+        flags = ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "16", "-qp_p", "16"]
+        if profile in ("baseline", "main", "high"):
+            flags.extend(["-profile:v", profile])
+        if for_smart_head:
+            flags.extend(["-aud", "true"])
+        return flags
+    return ["-c:v", "libx264", "-crf", "15", "-preset", "fast"]
 
 
 @dataclass
@@ -71,9 +199,27 @@ class VideoMetadata:
     size_bytes: int
     format_name: str
     pix_fmt: Optional[str] = None
+    rotation: int = 0
+    is_vfr: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def _extract_rotation(video_stream: Dict[str, Any]) -> int:
+    tags = video_stream.get("tags") or {}
+    if "rotate" in tags:
+        try:
+            return int(float(tags["rotate"])) % 360
+        except (ValueError, TypeError):
+            pass
+    for side_data in video_stream.get("side_data_list") or []:
+        if "rotation" in side_data:
+            try:
+                return int(float(side_data["rotation"])) % 360
+            except (ValueError, TypeError):
+                pass
+    return 0
 
 
 def _parse_fps(rate_str: str) -> float:
@@ -140,9 +286,16 @@ def probe_video(file_path: str | Path) -> VideoMetadata:
             except (TypeError, ValueError):
                 pass
 
-    fps = _parse_fps(v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "0/1")
-    if fps <= 0:
-        fps = _parse_fps(v_stream.get("r_frame_rate") or "0/1")
+    avg_fps = _parse_fps(v_stream.get("avg_frame_rate") or "0/1")
+    r_fps = _parse_fps(v_stream.get("r_frame_rate") or "0/1")
+    fps = avg_fps if avg_fps > 0 else r_fps
+    is_vfr = bool(avg_fps > 0 and r_fps > 0 and abs(avg_fps - r_fps) > 1.5)
+
+    width = int(v_stream.get("width") or 0)
+    height = int(v_stream.get("height") or 0)
+    rotation = _extract_rotation(v_stream)
+    if rotation in (90, 270):
+        width, height = height, width
 
     bitrate = 0
     try:
@@ -152,8 +305,8 @@ def probe_video(file_path: str | Path) -> VideoMetadata:
 
     return VideoMetadata(
         duration=round(duration, 3),
-        width=int(v_stream.get("width") or 0),
-        height=int(v_stream.get("height") or 0),
+        width=width,
+        height=height,
         fps=fps,
         video_codec=str(v_stream.get("codec_name") or "unknown").upper(),
         audio_codec=(
@@ -164,6 +317,8 @@ def probe_video(file_path: str | Path) -> VideoMetadata:
         size_bytes=path.stat().st_size,
         format_name=str(fmt.get("format_name") or path.suffix.lstrip(".")),
         pix_fmt=v_stream.get("pix_fmt"),
+        rotation=rotation,
+        is_vfr=is_vfr,
     )
 
 
@@ -287,13 +442,13 @@ def generate_filmstrip(
 
     cmd = [get_ffmpeg_path(), "-y"]
     for ts in timestamps:
-        cmd.extend(["-ss", f"{max(0.0, ts):.3f}", "-i", str(file_path)])
+        cmd.extend(["-ss", f"{max(0.0, ts):.3f}", "-an", "-sn", "-dn", "-i", str(file_path)])
 
     filter_parts = []
     labels = []
     for i in range(count):
         filter_parts.append(
-            f"[{i}:v]scale=160:90:force_original_aspect_ratio=increase,crop=160:90[v{i}]"
+            f"[{i}:v]scale=160:90:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=160:90[v{i}]"
         )
         labels.append(f"[v{i}]")
     filter_complex = ";".join(filter_parts) + f";{''.join(labels)}hstack=inputs={count}"
@@ -302,6 +457,9 @@ def generate_filmstrip(
         [
             "-filter_complex",
             filter_complex,
+            "-an",
+            "-sn",
+            "-dn",
             "-frames:v",
             "1",
             "-q:v",
@@ -319,117 +477,34 @@ def generate_filmstrip(
     return res.returncode == 0 and out.exists() and out.stat().st_size > 0
 
 
-def generate_waveform_peaks(
-    file_path: str | Path,
-    duration: float,
-    max_bars: int = 800,
-) -> List[float]:
-    """
-    Fast single-pass mono audio peak extraction for timeline waveform visualization.
-    Returns normalized peak values in [0.0, 1.0]. Returns [] if file has no audio.
-    """
-    if duration <= 0.05:
-        return []
+_PCM_CACHE_LOCK = threading.Lock()
+_LAST_PCM_CACHE: Dict[str, Any] = {"key": None, "samples": None}
+_PCM_CACHE_MAX_SAMPLES = 4_000_000  # ~8 MB RAM (ok. 16 min audio przy 4 kHz)
 
-    sample_rate = 2000
-    cmd = [
-        get_ffmpeg_path(),
-        "-v",
-        "error",
-        "-i",
-        str(file_path),
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        str(sample_rate),
-        "-f",
-        "s16le",
-        "-",
-    ]
+
+def _decode_mono_pcm_4k(file_path: str | Path) -> Optional[array.array]:
+    """
+    Jednoprzebiegowy dekoder mono PCM 4 kHz (s16le) współdzielony między waveformem i detekcją RMS.
+    Trzyma w pamięci ostatnio dekodowany plik, eliminując podwójne dekodowanie audio.
+    """
+    path = Path(file_path)
     try:
-        res = subprocess.run(
-            cmd,
-            capture_output=True,
-            creationflags=SUBPROCESS_FLAGS,
-            timeout=25,
-        )
-    except Exception:
-        return []
+        st = path.stat()
+        cache_key = (str(path.resolve()), st.st_size, round(st.st_mtime, 2))
+    except OSError:
+        cache_key = None
 
-    if res.returncode != 0 or not res.stdout:
-        return []
-
-    raw = res.stdout
-    usable_len = len(raw) - (len(raw) % 2)
-    if usable_len < 4:
-        return []
-
-    samples = array.array("h")
-    samples.frombytes(raw[:usable_len])
-    if sys.byteorder == "big":
-        samples.byteswap()
-
-    total_samples = len(samples)
-    if total_samples == 0:
-        return []
-
-    target_bars = min(max_bars, max(120, int(duration * 20)))
-    target_bars = min(target_bars, total_samples)
-    step = total_samples / target_bars
-
-    peaks: List[int] = []
-    for i in range(target_bars):
-        lo = int(i * step)
-        hi = max(lo + 1, int((i + 1) * step))
-        hi = min(hi, total_samples)
-        peak = 0
-        for s in samples[lo:hi]:
-            a = -s if s < 0 else s
-            if a > peak:
-                peak = a
-        peaks.append(peak)
-
-    if not peaks:
-        return []
-
-    # Normalize against 99th percentile peak so a single loud click doesn't flatten the waveform
-    sorted_peaks = sorted(peaks)
-    p99_idx = min(len(sorted_peaks) - 1, int(len(sorted_peaks) * 0.99))
-    norm_ref = max(sorted_peaks[p99_idx], sorted_peaks[-1] // 4, 1)
-
-    return [round(min(1.0, p / norm_ref), 3) for p in peaks]
-
-
-def _normalize_curve(values: List[float], percentile: float = 0.98) -> List[float]:
-    if not values:
-        return []
-    sv = sorted(values)
-    if sv[-1] <= 1e-6:
-        return [0.0 for _ in values]
-    lo = sv[int(len(sv) * 0.15)]
-    hi = max(sv[min(len(sv) - 1, max(0, int(len(sv) * percentile)))], sv[-1] * 0.4, lo + 1e-6)
-    return [min(1.0, max(0.0, (v - lo) / (hi - lo))) for v in values]
-
-
-def detect_audio_rms_curve(
-    file_path: str | Path,
-    duration: float,
-    n_bins: int,
-) -> tuple[List[float], bool]:
-    """
-    Compute true RMS loudness + local surge curve from primary audio stream (0:a:0).
-    Unlike raw peak amplitude, RMS does not saturate on constant loud game/music audio.
-    """
-    if duration <= 0.2 or n_bins <= 0:
-        return [0.0] * max(1, n_bins), False
+    if cache_key is not None:
+        with _PCM_CACHE_LOCK:
+            if _LAST_PCM_CACHE["key"] == cache_key and _LAST_PCM_CACHE["samples"] is not None:
+                return _LAST_PCM_CACHE["samples"]
 
     cmd = [
         get_ffmpeg_path(),
         "-v",
         "error",
         "-i",
-        str(file_path),
+        str(path),
         "-map",
         "0:a:0",
         "-vn",
@@ -449,10 +524,10 @@ def detect_audio_rms_curve(
             timeout=25,
         )
     except Exception:
-        return [0.0] * n_bins, False
+        return None
 
     if res.returncode != 0 or len(res.stdout) < 4:
-        return [0.0] * n_bins, False
+        return None
 
     raw = res.stdout[: len(res.stdout) - (len(res.stdout) % 2)]
     samples = array.array("h")
@@ -460,7 +535,50 @@ def detect_audio_rms_curve(
     if sys.byteorder == "big":
         samples.byteswap()
     if not samples:
-        return [0.0] * n_bins, False
+        return None
+
+    if cache_key is not None and len(samples) <= _PCM_CACHE_MAX_SAMPLES:
+        with _PCM_CACHE_LOCK:
+            _LAST_PCM_CACHE["key"] = cache_key
+            _LAST_PCM_CACHE["samples"] = samples
+
+    return samples
+
+
+def _compute_peaks_from_samples(samples: array.array, duration: float, max_bars: int = 800) -> List[float]:
+    total_samples = len(samples)
+    if total_samples == 0:
+        return []
+
+    target_bars = min(max_bars, max(120, int(duration * 20)))
+    target_bars = min(target_bars, total_samples)
+    step = total_samples / target_bars
+
+    peaks: List[int] = []
+    for i in range(target_bars):
+        lo = int(i * step)
+        hi = max(lo + 1, min(total_samples, int((i + 1) * step)))
+        chunk = samples[lo:hi]
+        # Wbudowane min/max w C są wielokrotnie szybsze niż pętla Pythona po każdej próbce
+        mn = min(chunk)
+        mx = max(chunk)
+        peak = -mn if -mn > mx else mx
+        peaks.append(peak)
+
+    if not peaks:
+        return []
+
+    # Normalize against 99th percentile peak so a single loud click doesn't flatten the waveform
+    sorted_peaks = sorted(peaks)
+    p99_idx = min(len(sorted_peaks) - 1, int(len(sorted_peaks) * 0.99))
+    norm_ref = max(sorted_peaks[p99_idx], sorted_peaks[-1] // 4, 1)
+
+    return [round(min(1.0, p / norm_ref), 3) for p in peaks]
+
+
+def _compute_rms_curve_from_samples(samples: array.array, n_bins: int) -> tuple[List[float], bool]:
+    if not samples or n_bins <= 0:
+        return [0.0] * max(1, n_bins), False
 
     raw_rms: List[float] = []
     step = len(samples) / n_bins
@@ -484,6 +602,70 @@ def detect_audio_rms_curve(
         boosted.append(0.65 * raw_rms[i] + 0.35 * (raw_rms[i] + surge * 2.5))
 
     return _normalize_curve(boosted, 0.98), True
+
+
+def extract_audio_waveform_and_rms(
+    file_path: str | Path,
+    duration: float,
+    max_bars: int = 800,
+    n_bins: int = 0,
+) -> tuple[List[float], List[float], bool]:
+    """Jednoprzebiegowo liczy zarówno peaks (waveform), jak i krzywą RMS + surge z PCM 4 kHz."""
+    if duration <= 0.05:
+        return [], ([0.0] * n_bins if n_bins > 0 else []), False
+    samples = _decode_mono_pcm_4k(file_path)
+    if not samples:
+        return [], ([0.0] * n_bins if n_bins > 0 else []), False
+    peaks = _compute_peaks_from_samples(samples, duration, max_bars=max_bars)
+    if n_bins > 0:
+        rms_curve, has_dyn = _compute_rms_curve_from_samples(samples, n_bins)
+        return peaks, rms_curve, has_dyn
+    return peaks, [], False
+
+
+def generate_waveform_peaks(
+    file_path: str | Path,
+    duration: float,
+    max_bars: int = 800,
+) -> List[float]:
+    """
+    Fast single-pass mono audio peak extraction for timeline waveform visualization.
+    Returns normalized peak values in [0.0, 1.0]. Returns [] if file has no audio.
+    """
+    if duration <= 0.05:
+        return []
+    samples = _decode_mono_pcm_4k(file_path)
+    if not samples:
+        return []
+    return _compute_peaks_from_samples(samples, duration, max_bars=max_bars)
+
+
+def _normalize_curve(values: List[float], percentile: float = 0.98) -> List[float]:
+    if not values:
+        return []
+    sv = sorted(values)
+    if sv[-1] <= 1e-6:
+        return [0.0 for _ in values]
+    lo = sv[int(len(sv) * 0.15)]
+    hi = max(sv[min(len(sv) - 1, max(0, int(len(sv) * percentile)))], sv[-1] * 0.4, lo + 1e-6)
+    return [min(1.0, max(0.0, (v - lo) / (hi - lo))) for v in values]
+
+
+def detect_audio_rms_curve(
+    file_path: str | Path,
+    duration: float,
+    n_bins: int,
+) -> tuple[List[float], bool]:
+    """
+    Compute true RMS loudness + local surge curve from primary audio stream (0:a:0).
+    Reuses cached 4 kHz mono PCM samples when already decoded for waveform peaks.
+    """
+    if duration <= 0.2 or n_bins <= 0:
+        return [0.0] * max(1, n_bins), False
+    samples = _decode_mono_pcm_4k(file_path)
+    if not samples:
+        return [0.0] * n_bins, False
+    return _compute_rms_curve_from_samples(samples, n_bins)
 
 
 def detect_visual_motion_curve(
@@ -624,14 +806,31 @@ def detect_best_moments(
     bin_sec = 0.5
     n_bins = max(4, int(round(duration / bin_sec)))
 
-    # 1) True RMS audio energy + local surge curve
+    # 1 & 2) Równoległa analiza audio (RMS + surge) i ruchu wideo (FFmpeg scdet)
     audio_curve = [0.0] * n_bins
     has_dynamic_audio = False
-    if has_audio:
-        audio_curve, has_dynamic_audio = detect_audio_rms_curve(file_path, duration, n_bins)
+    motion_curve = [0.0] * n_bins
+    has_motion = False
 
-    # 2) Fast visual motion / scene change curve
-    motion_curve, has_motion = detect_visual_motion_curve(file_path, duration, n_bins)
+    if has_audio:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_a = pool.submit(detect_audio_rms_curve, file_path, duration, n_bins)
+            fut_v = pool.submit(detect_visual_motion_curve, file_path, duration, n_bins)
+            audio_curve, has_dynamic_audio = fut_a.result()
+            motion_curve, has_motion = fut_v.result()
+        # Jeśli RMS zawiódł, ale przekazano gotowy waveform_peaks, wykorzystaj go jako lekki fallback
+        if not has_dynamic_audio and waveform_peaks and len(waveform_peaks) >= 4:
+            wp_n = len(waveform_peaks)
+            binned: List[float] = []
+            for i in range(n_bins):
+                lo = int(i * wp_n / n_bins)
+                hi = max(lo + 1, min(wp_n, int((i + 1) * wp_n / n_bins)))
+                binned.append(sum(waveform_peaks[lo:hi]) / max(1, hi - lo))
+            if max(binned) - min(binned) > 0.05:
+                audio_curve = _normalize_curve(binned, 0.98)
+                has_dynamic_audio = True
+    else:
+        motion_curve, has_motion = detect_visual_motion_curve(file_path, duration, n_bins)
 
     # 3) Fuse curves cleanly with audio+motion synergy bonus
     combined = [0.0] * n_bins
@@ -831,7 +1030,7 @@ def _smart_cut_video(
         # 1) Encode ONLY the short leading GOP [start, next_kf)
         pre_seek = max(0.0, start - 2.0)
         fine_seek = max(0.0, start - pre_seek)
-        head_cmd = [
+        head_base_cmd = [
             ff,
             "-y",
             "-hide_banner",
@@ -849,10 +1048,52 @@ def _smart_cut_video(
             "0:v:0",
             "-an",
         ]
+        head_tail_flags = [
+            "-muxdelay",
+            "0",
+            "-muxpreload",
+            "0",
+            "-f",
+            "mpegts",
+            str(head_ts),
+        ]
 
+        r_head = None
         if codec == "h264":
-            head_cmd.extend(
-                [
+            prof_map = {
+                "baseline": "baseline",
+                "constrained baseline": "baseline",
+                "main": "main",
+                "high": "high",
+                "high 10": "high10",
+            }
+            matched_prof = prof_map.get(info.get("profile", ""))
+
+            # Spróbuj akceleracji HW dla standardowego 8-bit yuv420p H.264, z automatycznym fallbackiem na libx264
+            hw_info = detect_hw_encoder(ff)
+            if hw_info.get("is_hw") and pix_fmt in ("yuv420p", "yuvj420p") and matched_prof != "high10":
+                hw_head_cmd = [
+                    *head_base_cmd,
+                    *_build_hw_h264_flags(str(hw_info["encoder"]), profile=matched_prof, for_smart_head=True),
+                    "-pix_fmt",
+                    "yuv420p",
+                    *head_tail_flags,
+                ]
+                r_try = subprocess.run(
+                    hw_head_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=SUBPROCESS_FLAGS,
+                    timeout=120,
+                )
+                if r_try.returncode == 0 and head_ts.exists() and head_ts.stat().st_size > 0:
+                    r_head = r_try
+
+            if r_head is None:
+                cpu_head_cmd = [
+                    *head_base_cmd,
                     "-c:v",
                     "libx264",
                     "-crf",
@@ -864,54 +1105,43 @@ def _smart_cut_video(
                     "-x264-params",
                     "aud=1",
                 ]
-            )
-            prof_map = {
-                "baseline": "baseline",
-                "constrained baseline": "baseline",
-                "main": "main",
-                "high": "high",
-                "high 10": "high10",
-            }
-            matched_prof = prof_map.get(info.get("profile", ""))
-            if matched_prof:
-                head_cmd.extend(["-profile:v", matched_prof])
+                if matched_prof:
+                    cpu_head_cmd.extend(["-profile:v", matched_prof])
+                cpu_head_cmd.extend(head_tail_flags)
+                r_head = subprocess.run(
+                    cpu_head_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=SUBPROCESS_FLAGS,
+                    timeout=120,
+                )
         else:
-            head_cmd.extend(
-                [
-                    "-c:v",
-                    "libx265",
-                    "-crf",
-                    "17",
-                    "-preset",
-                    "fast",
-                    "-pix_fmt",
-                    pix_fmt,
-                    "-x265-params",
-                    "aud=1:log-level=error",
-                ]
+            hevc_head_cmd = [
+                *head_base_cmd,
+                "-c:v",
+                "libx265",
+                "-crf",
+                "17",
+                "-preset",
+                "fast",
+                "-pix_fmt",
+                pix_fmt,
+                "-x265-params",
+                "aud=1:log-level=error",
+                *head_tail_flags,
+            ]
+            r_head = subprocess.run(
+                hevc_head_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=SUBPROCESS_FLAGS,
+                timeout=120,
             )
 
-        head_cmd.extend(
-            [
-                "-muxdelay",
-                "0",
-                "-muxpreload",
-                "0",
-                "-f",
-                "mpegts",
-                str(head_ts),
-            ]
-        )
-
-        r_head = subprocess.run(
-            head_cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=SUBPROCESS_FLAGS,
-            timeout=120,
-        )
         if r_head.returncode != 0 or not head_ts.exists() or head_ts.stat().st_size == 0:
             return None
 
@@ -1163,8 +1393,9 @@ def trim_video(
 
     effective_duration = max(0.1, end - effective_start)
 
-    cmd = [
-        get_ffmpeg_path(),
+    ffmpeg_bin = get_ffmpeg_path()
+    base_cmd = [
+        ffmpeg_bin,
         "-y",
         "-hide_banner",
         "-loglevel",
@@ -1181,70 +1412,123 @@ def trim_video(
         "0:a?",
     ]
 
+    res = None
     if effective_mode == "lossless":
-        cmd.extend(
-            [
-                "-c",
-                "copy",
+        cmd = [
+            *base_cmd,
+            "-c",
+            "copy",
+            "-avoid_negative_ts",
+            "make_zero",
+        ]
+        if is_mp4_like:
+            cmd.extend(["-movflags", "+faststart"])
+        cmd.append(str(dst))
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=SUBPROCESS_FLAGS,
+            timeout=300,
+        )
+    else:
+        # 15 ms mikro-fade na krawędziach audio w trybie precise (eliminacja klików na starcie/końcu klipu)
+        audio_fade_flags: List[str] = []
+        if effective_duration > 0.08:
+            fade_out_st = max(0.0, effective_duration - 0.015)
+            audio_fade_flags = [
+                "-af",
+                f"afade=t=in:st=0:d=0.015:curve=tri,afade=t=out:st={fade_out_st:.3f}:d=0.015:curve=tri",
+            ]
+
+        # Visually lossless frame-accurate re-encode with sample-accurate audio re-encode
+        if ext == ".webm":
+            cmd = [
+                *base_cmd,
+                "-c:v",
+                "libvpx-vp9",
+                "-crf",
+                "18",
+                "-b:v",
+                "0",
+                "-row-mt",
+                "1",
+                *audio_fade_flags,
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "192k",
+                "-avoid_negative_ts",
+                "make_zero",
+                str(dst),
+            ]
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=SUBPROCESS_FLAGS,
+                timeout=300,
+            )
+        else:
+            common_tail = [
+                "-pix_fmt",
+                "yuv420p",
+                *audio_fade_flags,
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
                 "-avoid_negative_ts",
                 "make_zero",
             ]
-        )
-        if is_mp4_like:
-            cmd.extend(["-movflags", "+faststart"])
-    else:
-        # Visually lossless frame-accurate re-encode with sample-accurate audio re-encode
-        # (re-encoding audio prevents A/V desync caused by copying pre-cut AAC packets from the previous keyframe)
-        if ext == ".webm":
-            cmd.extend(
-                [
-                    "-c:v",
-                    "libvpx-vp9",
-                    "-crf",
-                    "18",
-                    "-b:v",
-                    "0",
-                    "-row-mt",
-                    "1",
-                    "-c:a",
-                    "libopus",
-                    "-b:a",
-                    "192k",
-                    "-avoid_negative_ts",
-                    "make_zero",
+            if is_mp4_like:
+                common_tail.extend(["-movflags", "+faststart"])
+
+            hw_info = detect_hw_encoder(ffmpeg_bin)
+            if hw_info.get("is_hw"):
+                hw_cmd = [
+                    *base_cmd,
+                    *_build_hw_h264_flags(str(hw_info["encoder"]), for_smart_head=False),
+                    *common_tail,
+                    str(dst),
                 ]
-            )
-        else:
-            cmd.extend(
-                [
+                r_hw = subprocess.run(
+                    hw_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=SUBPROCESS_FLAGS,
+                    timeout=300,
+                )
+                if r_hw.returncode == 0 and dst.exists() and dst.stat().st_size > 0:
+                    res = r_hw
+
+            if res is None:
+                cpu_cmd = [
+                    *base_cmd,
                     "-c:v",
                     "libx264",
                     "-crf",
                     "15",
                     "-preset",
                     "fast",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-avoid_negative_ts",
-                    "make_zero",
+                    *common_tail,
+                    str(dst),
                 ]
-            )
-            if is_mp4_like:
-                cmd.extend(["-movflags", "+faststart"])
-
-    cmd.append(str(dst))
-
-    res = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=SUBPROCESS_FLAGS,
-        timeout=300,
-    )
+                res = subprocess.run(
+                    cpu_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=SUBPROCESS_FLAGS,
+                    timeout=300,
+                )
 
     if res.returncode != 0 or not dst.exists():
         raise RuntimeError(

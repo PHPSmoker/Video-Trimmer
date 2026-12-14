@@ -8,6 +8,8 @@ __pycache__/
 
 # Runtime caches & temporary uploads
 .cache/
+.studio_port.json
+.studio_handoff.json
 Eksport/
 Przyciete/
 Trimmed/
