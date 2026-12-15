@@ -159,6 +159,7 @@
     btnOpenOutputFolder: $("btnOpenOutputFolder"),
     btnOpenInMontage: $("btnOpenInMontage"),
     btnOpenInMontageText: $("btnOpenInMontageText"),
+    btnOpenInMontageDna: $("btnOpenInMontageDna"),
 
     shortcutsModal: $("shortcutsModal"),
     btnCloseShortcuts: $("btnCloseShortcuts"),
@@ -1940,6 +1941,11 @@
       if (els.btnOpenInMontageText) {
         els.btnOpenInMontageText.textContent = t("modal_open_montage");
       }
+      if (els.btnOpenInMontageDna) {
+        els.btnOpenInMontageDna.classList.add("hidden");
+        els.btnOpenInMontageDna.textContent = "";
+      }
+      els.btnOpenInMontage.title = t("modal_open_montage_title");
     }
     els.exportResultsList.innerHTML = "";
     state.lastOutputDir = "";
@@ -2039,10 +2045,27 @@
         state.lastOutputDir = job.output_dirs[0];
         els.btnOpenOutputFolder.classList.remove("hidden");
         if (els.btnOpenInMontage) {
-          els.btnOpenInMontage.classList.toggle(
-            "hidden",
-            !(state.montageAvailable && job.succeeded > 0)
-          );
+          const showMontage = !!(state.montageAvailable && job.succeeded > 0);
+          els.btnOpenInMontage.classList.toggle("hidden", !showMontage);
+          if (showMontage) {
+            const dnaCount = Number(job.action_dna_count || 0);
+            if (els.btnOpenInMontageDna) {
+              if (dnaCount > 0) {
+                els.btnOpenInMontageDna.textContent = `Action DNA ${dnaCount}/${job.succeeded}`;
+                els.btnOpenInMontageDna.classList.remove("hidden");
+              } else {
+                els.btnOpenInMontageDna.classList.add("hidden");
+                els.btnOpenInMontageDna.textContent = "";
+              }
+            }
+            els.btnOpenInMontage.title =
+              dnaCount > 0
+                ? t("modal_open_montage_dna_title", {
+                    dna: dnaCount,
+                    total: job.succeeded,
+                  })
+                : t("modal_open_montage_title");
+          }
         }
       }
 

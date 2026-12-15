@@ -37,9 +37,9 @@
       hero_btn_files: "Wybierz filmy z dysku",
       hero_btn_folder: "Wybierz cały folder",
       hero_drop_note: "lub przeciągnij i upuść pliki MP4 / MKV / MOV bezpośrednio w to okno",
-      hero_feat_lossless: "0% straty jakości (Stream Copy)",
-      hero_feat_timeline: "Przesuwane okno wycinka na osi czasu",
-      hero_feat_batch: "Masowe przycinanie 1 kliknięciem",
+      hero_feat_lossless: "0% straty (Stream Copy) + Smart Cut 0.01s",
+      hero_feat_timeline: "✨ Auto Najlepszy moment + Audio Waveform",
+      hero_feat_batch: "GPU (NVENC/QSV/AMF) • 1-klik do Montage Studio",
 
       btn_review: "Zatwierdź",
       btn_reviewed_done: "Sprawdzony",
@@ -169,6 +169,8 @@
       modal_close: "Zamknij",
       modal_open_folder: "Otwórz folder z wynikami",
       modal_open_montage: "Zmontuj w Montage Studio",
+      modal_open_montage_title: "Prześlij wyeksportowane klipy prosto do Video Montage Studio",
+      modal_open_montage_dna_title: "Prześlij klipy + metadane Action DNA ({dna}/{total} wykrytych pików akcji) prosto do Video Montage Studio",
       modal_sending_montage: "Wysyłanie...",
       btn_trash_originals: "Przenieś oryginały do Kosza ({size})",
       recycle_confirm_prompt:
@@ -274,9 +276,9 @@
       hero_btn_files: "Choose videos from disk",
       hero_btn_folder: "Choose entire folder",
       hero_drop_note: "or drag & drop MP4 / MKV / MOV files straight into this window",
-      hero_feat_lossless: "0% quality loss (Stream Copy)",
-      hero_feat_timeline: "Draggable trim window on timeline",
-      hero_feat_batch: "1-click batch trimming",
+      hero_feat_lossless: "0% loss (Stream Copy) + 0.01s Smart Cut",
+      hero_feat_timeline: "✨ Auto Best Moment + Audio Waveform",
+      hero_feat_batch: "GPU (NVENC/QSV/AMF) • 1-Click to Montage Studio",
 
       btn_review: "Approve",
       btn_reviewed_done: "Reviewed",
@@ -406,6 +408,8 @@
       modal_close: "Close",
       modal_open_folder: "Open output folder",
       modal_open_montage: "Open in Montage Studio",
+      modal_open_montage_title: "Send exported clips straight to Video Montage Studio",
+      modal_open_montage_dna_title: "Send clips + Action DNA metadata ({dna}/{total} detected action peaks) straight to Video Montage Studio",
       modal_sending_montage: "Sending...",
       btn_trash_originals: "Move originals to Recycle Bin ({size})",
       recycle_confirm_prompt:

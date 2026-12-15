@@ -905,7 +905,7 @@ def _write_latest_handoff_pointer(
 def _write_studio_handoff_files(
     items_snapshot: List[Dict[str, Any]],
     output_dirs: List[str],
-) -> Optional[Path]:
+) -> Tuple[Optional[Path], int]:
     """Zapisuje .studio_handoff.json w folderze wyjściowym oraz wskaźnik najnowszego handoffu."""
     by_dir: Dict[Path, List[Dict[str, Any]]] = {}
     for it in items_snapshot:
@@ -937,10 +937,10 @@ def _write_studio_handoff_files(
         by_dir.setdefault(out_dir, []).append(clip_entry)
 
     if not by_dir:
-        return None
+        return None, 0
 
     created_at = round(time.time(), 3)
-    written_by_dir: Dict[str, Tuple[Path, Path, int]] = {}
+    written_by_dir: Dict[str, Tuple[Path, Path, int, int]] = {}
     for out_dir, clips_entries in by_dir.items():
         handoff_file = out_dir / ".studio_handoff.json"
         payload = {
@@ -950,13 +950,14 @@ def _write_studio_handoff_files(
             "output_dir": str(out_dir),
             "clips": clips_entries,
         }
+        dna_count = sum(1 for c in clips_entries if c.get("action_peak_sec") is not None)
         if _write_json_atomic(handoff_file, payload):
-            written_by_dir[str(out_dir).lower()] = (handoff_file, out_dir, len(clips_entries))
+            written_by_dir[str(out_dir).lower()] = (handoff_file, out_dir, len(clips_entries), dna_count)
 
     if not written_by_dir:
-        return None
+        return None, 0
 
-    primary: Optional[Tuple[Path, Path, int]] = None
+    primary: Optional[Tuple[Path, Path, int, int]] = None
     if output_dirs:
         try:
             key = str(Path(output_dirs[0]).resolve()).lower()
@@ -966,9 +967,9 @@ def _write_studio_handoff_files(
     if primary is None:
         primary = next(iter(written_by_dir.values()))
 
-    handoff_file, primary_dir, count = primary
+    handoff_file, primary_dir, count, primary_dna_count = primary
     _write_latest_handoff_pointer(handoff_file, primary_dir, count, created_at)
-    return handoff_file
+    return handoff_file, primary_dna_count
 
 
 def _find_montage_app_dir() -> Optional[Path]:
@@ -1116,13 +1117,15 @@ def _run_export_job(job_id: str, req: ExportStartRequest) -> None:
         output_dirs_snapshot = list(JOBS[job_id]["output_dirs"])
         succeeded_count = JOBS[job_id]["succeeded"]
 
+    action_dna_count = 0
     if succeeded_count > 0:
         try:
-            _write_studio_handoff_files(items_snapshot, output_dirs_snapshot)
+            _, action_dna_count = _write_studio_handoff_files(items_snapshot, output_dirs_snapshot)
         except Exception:
             pass
 
     with JOBS_LOCK:
+        JOBS[job_id]["action_dna_count"] = action_dna_count
         JOBS[job_id]["status"] = "completed"
         JOBS[job_id]["elapsed_ms"] = int((time.perf_counter() - t_start) * 1000)
 
@@ -1168,6 +1171,7 @@ def start_export(req: ExportStartRequest) -> dict:
             "recycled": False,
             "recycled_count": 0,
             "recycled_bytes": 0,
+            "action_dna_count": 0,
             "elapsed_ms": 0,
             "output_dirs": [],
             "items": items_state,

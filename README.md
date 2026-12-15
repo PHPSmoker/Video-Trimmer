@@ -1,9 +1,42 @@
 # ✂️ EventCut Studio — Lossless Batch Video Trimmer (EN / PL)
 
-Local Windows desktop web app built with **Python (FastAPI)** and **FFmpeg** for batch-trimming dozens of event recordings (e.g. 15 clips of 30s trimmed down to 5s) with **0% quality loss**.
+[![Platform: Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white)](#-quick-start-english)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f)](LICENSE)
+[![Release: v1.2.0](https://img.shields.io/badge/Release-v1.2.0-orange)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)
+[![UI: EN | PL](https://img.shields.io/badge/UI-EN%20%7C%20PL-555)](#-szybki-start-polski)
 
-- **Zero setup required** — no Python or FFmpeg installation needed. On first launch, `START.bat` automatically downloads a local portable **Python 3.12** (if missing) and portable **FFmpeg + FFprobe** without admin rights or modifying your system.
-- **Built-in `PL | EN` language switcher** in the top bar (auto-detects browser language and remembers your choice).
+**Batch-trim dozens of gameplay replays or event clips in seconds with 0% quality loss — 100% locally on Windows, with zero setup, no account, and no watermarks.**
+Double-click `START.bat` to load an entire 4K folder straight from disk, jump straight to action peaks, approve clips with `Enter`, and safely reclaim gigabytes of SSD space.
+
+- **⚡ Lossless Stream Copy + GPU Smart Cut:** Export 15–20 clips in ~1–2 seconds bit-for-bit (`-c copy`), or enable hybrid **Smart Cut** (auto-detected **NVENC / QSV / AMF** with CPU fallback) to re-encode *only* the tiny lead-in to the next keyframe for `0.01s` precision.
+- **✨ Auto Best Moment (Audio + Motion) & Waveform:** Fast local RMS audio + FFmpeg `scdet` motion scan finds top 3 peaks per clip, paired with a crisp waveform, golden I-frame markers, `20x` timeline zoom, and 1-frame stepping.
+- **🛡️ Non-Destructive + Safe Disk Cleanup:** Originals are never overwritten. After verified export, reclaim gigabytes in one confirmed click by moving processed source clips to the Windows Recycle Bin.
+- **🎬 Zero-Setup & 1-Click Montage Handoff:** `START.bat` auto-fetches portable Python 3.12 and FFmpeg locally without admin rights (keeping the repo ZIP tiny; 100% offline afterwards). Optional 1-click handoff sends exported clips + detected **Action DNA** peaks straight into [Video Montage Studio](https://github.com/PHPSmoker/Video-Montage).
+
+<p align="center">
+  <img src="docs/demo-workflow.gif" alt="EventCut Studio batch trimming workflow demo (10 clips, 3.29 GB trimmed losslessly in seconds)" width="880" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/PHPSmoker/Video-Trimmer/releases/latest"><strong>⬇️ Download Latest Release (v1.2.0)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#-quick-start-english">🇬🇧 Quick Start (EN)</a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#-szybki-start-polski">🇵🇱 Szybki start (PL)</a>
+</p>
+
+<details>
+<summary><strong>📸 Full UI Screenshot & Scope / Technical Notes</strong></summary>
+
+<p align="center">
+  <img src="docs/screenshot-main.png" alt="EventCut Studio timeline, audio waveform, I-frame markers and Auto Best Moment" width="880" />
+</p>
+
+- **OS & First Run:** Built for **Windows 10 / 11** (`START.bat`, native file dialogs, Recycle Bin integration). First launch fetches portable FFmpeg (~80 MB) and Python 3.12 (if missing) into local folders so the download stays tiny — 100% offline afterwards.
+- **Zero-Copy vs Drag & Drop:** Native **Add Videos / Add Folder** buttons read directly from disk with zero copying. Browser Drag & Drop is also supported and uploads dropped files into local `.cache/uploads/`.
+- **Smart Cut & GPU Scope:** Hybrid Smart Cut works on **H.264 / HEVC** (outside `.webm / .avi / .wmv`), automatically falling back to Frame-Exact when needed. Hardware GPU acceleration (`NVENC / QSV / AMF`) covers 8-bit H.264 (`Smart Cut` lead-in & `Frame-Exact`), with automatic CPU fallback otherwise.
+- **Best Moment:** Fast signal-based audio (RMS/spikes) + motion (`scdet`) heuristic — lightweight and instant, with no heavy ML vision weights required.
+</details>
 
 ---
 
@@ -33,7 +66,7 @@ cd Video-Trimmer
 - **Keyframe (I-Frame) Visualization & Snapping**: Shows exact keyframe ticks along the timeline and optionally snaps the start cut to the nearest I-frame to avoid black/frozen lead-in frames.
 - **Frame-Exact Mode (Optional)**: Need strictly `5.00s` on any codec? Switch to visually lossless mode (`H.264 CRF 15` / GPU accelerated + sample-accurate synced audio).
 - **1-Click Batch Trimming + Auto Best Moment + Fast Review Flow**: Apply one rule to all selected clips (*Last N sec*, *✨ Best moment (Auto — audio & motion)*, *First N sec*, *Middle*, or *Custom range*), cycle top 3 detected moments on the timeline, step through clips rapidly with `Enter` (*Approve & Next unreviewed*), and auto-save/restore your session automatically across restarts.
-- **Zero-Copy File & Folder Import + Automatic Cache Cleanup**: Select dozens of large 4K/60fps videos straight from disk without copying them into browser memory (standard Drag & Drop is also supported), with background cleanup of stale thumbnails/waveforms.
+- **Zero-Copy File & Folder Import + Automatic Cache Cleanup**: Native **Add videos / Add folder** pickers read dozens of large 4K/60fps videos straight from disk without copying them (standard browser Drag & Drop is also supported via local cache), with background cleanup of stale thumbnails/waveforms.
 - **Safe Non-Destructive Export + Optional Recycle Bin Cleanup**: Originals are never overwritten — trimmed clips are saved into a `Trimmed` (`Przyciete`) subfolder or any custom output folder. After a successful export, an explicit confirmation button lets you safely move processed originals to the Windows Recycle Bin to reclaim disk space.
 
 ### Keyboard Shortcuts
@@ -79,7 +112,7 @@ Never. The app always creates **new files** (by default inside a `Trimmed` / `Pr
 <details>
 <summary><strong>Why can lossless Stream Copy length differ by ~0.2–1.5 seconds?</strong></summary>
 
-Lossless stream copying (`-c copy`) does zero re-encoding, so cuts must start on a keyframe (I-frame) encoded in the original video. Enabling **Snap start point to nearest keyframe** ensures clean playback without black/frozen lead-in frames. If you ever need exact `0.01s` precision, switch to **Frame-Exact (Visually Lossless)** mode (`H.264 CRF 15` + sample-accurate synced audio).
+Lossless stream copying (`-c copy`) does zero re-encoding, so cuts must start on a keyframe (I-frame) encoded in the original video. Enabling **Snap start point to nearest keyframe** ensures clean playback without black/frozen lead-in frames. If you need exact `0.01s` precision without a full re-encode, switch to **Smart Cut (Hybrid)** — it re-encodes *only* the tiny lead-in to the next keyframe (GPU-accelerated on H.264) and stream-copies the rest. For any other codec, **Frame-Exact (Visually Lossless)** (`H.264 CRF 15` / GPU + sample-accurate synced audio) is also available.
 </details>
 
 <details>
@@ -110,7 +143,7 @@ By default, next to your source videos in a subfolder named `Trimmed` (EN) or `P
 - **Tryb „Co do klatki” (opcjonalny)**: Gdy potrzebujesz idealnie `5.00s` na dowolnym kodeku — dostępny jest tryb wizualnie bezstratny (`H.264 CRF 15` / akceleracja GPU + zsynchronizowane audio).
 - **Masowe przycinanie 1 kliknięciem + ✨ Najlepszy moment + auto-zapis sesji**: Ustawiasz jedną regułę dla wszystkich filmów (*Ostatnie N s*, *✨ Najlepszy moment (Auto — dźwięk i ruch)*, *Pierwsze N s*, *Środek* lub *Własny zakres*), na osi czasu możesz przełączać 3 najciekawsze piki jednym przyciskiem, zatwierdzać klipy klawiszem `Enter`, a cała kolejka i ustawienia zapisują się automatycznie między uruchomieniami.
 - **Bezpieczny eksport + opcjonalne przenoszenie oryginałów do Kosza**: Oryginały nigdy nie są nadpisywane — po udanym eksporcie ręczny przycisk z potwierdzeniem i licznikiem GB pozwala bezpiecznie przenieść przycięte oryginały do Kosza Windows.
-- **Natywny wybór plików/folderów bez kopiowania + auto-czyszczenie cache**: Błyskawicznie wczytuje dziesiątki dużych plików 4K prosto z dysku (działa też Drag & Drop) i automatycznie sprząta stare miniatury/waveformy.
+- **Natywny wybór plików/folderów bez kopiowania + auto-czyszczenie cache**: Natywne przyciski **Dodaj filmy / Dodaj folder** błyskawicznie wczytują dziesiątki dużych plików 4K prosto z dysku bez kopiowania (działa też Drag & Drop przez lokalny cache), z automatycznym sprzątaniem starych miniatur i waveformów.
 - **Przełącznik języka `PL | EN`** w prawym górnym rogu.
 
 ### Skróty klawiszowe
@@ -156,7 +189,7 @@ Nigdy. Program zawsze tworzy **nowe pliki** (domyślnie w podfolderze `Przyciete
 <details>
 <summary><strong>Dlaczego w trybie bezstratnym długość może się różnić o ok. 0.2–1.5 sekundy?</strong></summary>
 
-Bezstratne cięcie (`Stream Copy`) nie rekompresuje wideo, dlatego musi zaczynać się od klatki kluczowej (I-frame) zapisanej w oryginalnym pliku. Włączona opcja **Wyrównaj początek do klatki kluczowej** gwarantuje płynny start bez czarnych klatek. Jeśli potrzebujesz dokładności co do `0.01s`, przełącz tryb na **Co do klatki (Wizualnie bezstratny)** (`H.264 CRF 15` + zsynchronizowane audio).
+Bezstratne cięcie (`Stream Copy`) nie rekompresuje wideo, dlatego musi zaczynać się od klatki kluczowej (I-frame) zapisanej w oryginalnym pliku. Włączona opcja **Wyrównaj początek do klatki kluczowej** gwarantuje płynny start bez czarnych klatek. Jeśli potrzebujesz dokładności `0.01s` bez pełnego renderowania, przełącz tryb na **Smart Cut (Hybrydowy)** — przekodowuje *tylko* krótki początek do najbliższego I-frame (z akceleracją GPU dla H.264), a resztę kopiuje 1:1. Dla dowolnego innego kodeka dostępny jest też tryb **Co do klatki (Wizualnie bezstratny)** (`H.264 CRF 15` / GPU + zsynchronizowane audio).
 </details>
 
 <details>

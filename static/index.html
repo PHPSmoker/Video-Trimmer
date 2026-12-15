@@ -19,7 +19,7 @@
             </svg>
           </div>
           <div class="brand-text">
-            <span class="brand-name">EventCut <span class="accent-text">Studio</span></span>
+            <span class="brand-name">EventCut <span class="accent-text">Studio</span> <span class="brand-version">v1.2</span></span>
             <span class="brand-badge" id="engineStatusBadge">
               <span class="dot"></span> <span id="engineStatusText" data-i18n="engine_ok">100% Bezstratny • FFmpeg</span>
             </span>
@@ -115,13 +115,13 @@
 
             <div class="hero-features">
               <div class="feature-chip">
-                <span class="chip-dot green"></span> <span data-i18n="hero_feat_lossless">0% straty jakości (Stream Copy)</span>
+                <span class="chip-dot green"></span> <span data-i18n="hero_feat_lossless">0% straty (Stream Copy) + Smart Cut 0.01s</span>
               </div>
               <div class="feature-chip">
-                <span class="chip-dot indigo"></span> <span data-i18n="hero_feat_timeline">Przesuwane okno wycinka na osi czasu</span>
+                <span class="chip-dot indigo"></span> <span data-i18n="hero_feat_timeline">✨ Auto Najlepszy moment + Audio Waveform</span>
               </div>
               <div class="feature-chip">
-                <span class="chip-dot amber"></span> <span data-i18n="hero_feat_batch">Masowe przycinanie 1 kliknięciem</span>
+                <span class="chip-dot amber"></span> <span data-i18n="hero_feat_batch">GPU (NVENC/QSV/AMF) • 1-klik do Montage Studio</span>
               </div>
             </div>
           </div>
@@ -530,6 +530,7 @@
           <button class="btn btn-montage hidden" id="btnOpenInMontage">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M8 4v16M16 4v16M2 9h6M2 15h6M16 9h6M16 15h6"/></svg>
             <span id="btnOpenInMontageText" data-i18n="modal_open_montage">Zmontuj w Montage Studio</span>
+            <span class="btn-dna-pill hidden" id="btnOpenInMontageDna"></span>
           </button>
         </div>
       </div>
