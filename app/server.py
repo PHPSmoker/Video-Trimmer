@@ -186,7 +186,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="EventCut Studio API", version="1.2.0", lifespan=_lifespan)
+app = FastAPI(title="EventCut Studio API", version="1.2.1", lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 

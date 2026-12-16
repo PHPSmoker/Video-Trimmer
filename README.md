@@ -2,7 +2,7 @@
 
 [![Platform: Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?logo=windows&logoColor=white)](#-quick-start-english)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f)](LICENSE)
-[![Release: v1.2.0](https://img.shields.io/badge/Release-v1.2.0-orange)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)
+[![Release: v1.2.1](https://img.shields.io/badge/Release-v1.2.1-orange)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)
 [![UI: EN | PL](https://img.shields.io/badge/UI-EN%20%7C%20PL-555)](#-szybki-start-polski)
 
 **Batch-trim dozens of gameplay replays or event clips in seconds with 0% quality loss — 100% locally on Windows, with zero setup, no account, and no watermarks.**
@@ -18,7 +18,7 @@ Double-click `START.bat` to load an entire 4K folder straight from disk, jump st
 </p>
 
 <p align="center">
-  <a href="https://github.com/PHPSmoker/Video-Trimmer/releases/latest"><strong>⬇️ Download Latest Release (v1.2.0)</strong></a>
+  <a href="https://github.com/PHPSmoker/Video-Trimmer/releases/latest"><strong>⬇️ Download Latest Release (v1.2.1)</strong></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="#-quick-start-english">🇬🇧 Quick Start (EN)</a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
@@ -46,7 +46,7 @@ Double-click `START.bat` to load an entire 4K folder straight from disk, jump st
 - **None!** On Windows 10 / 11, double-clicking `START.bat` automatically downloads a local portable **Python 3.12** into `.tools/` (if you don't have Python 3.10+ installed), installs dependencies, and fetches portable **FFmpeg + FFprobe** into `bin/` on first run — no admin rights needed.
 
 ### Option 1: Download ZIP (Windows — zero setup)
-1. Download the latest **[Release ZIP (`v1.2.0`)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)** (or **Code → Download ZIP**) and extract the folder.
+1. Download **`EventCut-Studio-1.2.1-Windows.zip`** from **[Releases](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)** and extract the folder.
 2. Double-click **`START.bat`**.
 3. Wait a moment for automatic first-time setup — **EventCut Studio** will open automatically in a clean standalone app window.
 
@@ -129,7 +129,7 @@ By default, next to your source videos in a subfolder named `Trimmed` (EN) or `P
 - **Brak wymagań!** Nie musisz mieć zainstalowanego ani Pythona, ani FFmpeg. Przy pierwszym uruchomieniu **`START.bat`** automatycznie pobierze lokalną, przenośną wersję **Pythona 3.12** do folderu `.tools/` (bez uprawnień administratora i bez zaśmiecania systemu), zainstaluje zależności oraz pobierze przenośne **FFmpeg + FFprobe** do folderu `bin/`.
 
 ### Uruchomienie (Windows 10 / 11)
-1. Pobierz najnowsze wydanie **[Release ZIP (`v1.2.0`)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)** (lub **Code → Download ZIP**) i rozpakuj — albo sklonuj przez `git clone https://github.com/PHPSmoker/Video-Trimmer.git`.
+1. Pobierz paczkę **`EventCut-Studio-1.2.1-Windows.zip`** z zakładki **[Releases](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)** i rozpakuj — albo sklonuj przez `git clone https://github.com/PHPSmoker/Video-Trimmer.git`.
 2. Kliknij dwukrotnie **`START.bat`**.
 3. Przy pierwszym uruchomieniu skrypt pobierze wszystko automatycznie i otworzy **EventCut Studio** w czystym oknie aplikacji.
 
