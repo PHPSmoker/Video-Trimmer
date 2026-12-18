@@ -213,9 +213,9 @@ Domyślnie obok oryginalnych nagrań w podfolderze `Przyciete` (lub `Trimmed` w 
 
 ---
 
-## 🧩 Related Projects / Ekosystem AI Video Studio
+## 🧩 PHPSmoker Studio Ecosystem
 
-**EventCut Studio (`Video-Trimmer`)** works standalone and also powers the local AI video editing ecosystem:
+**EventCut Studio (`Video-Trimmer`)** is part of **[PHPSmoker Studio](https://github.com/PHPSmoker)** — it works standalone and powers our local-first open-source video editing pipeline:
 - ✂️ **[EventCut Studio (`Video-Trimmer`)](https://github.com/PHPSmoker/Video-Trimmer)** *(this repo)* — lossless & frame-exact batch video trimmer.
 - 🎞️ **[Video Montage Studio (`Video-Montage`)](https://github.com/PHPSmoker/Video-Montage)** — batch video compilation builder with 30+ `xfade` & organic optical transitions, **ActionLock Smart Framing**, **RhythmDNA beat sync**, **Impact FX & SFX**, **AI Kinetic Song Lyrics**, `.ecmix` project recipes, and continuous background music.
 - 🤖 **[AI Video Director MCP (`Video-Director-MCP`)](https://github.com/PHPSmoker/Video-Director-MCP)** — local MCP server, AI Director skill & Social Media Trends specialist that connects both apps so an AI agent can detect highlights, inspect storyboards, trim clips, and render finished edits automatically.
