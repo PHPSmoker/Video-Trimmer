@@ -4,6 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f)](LICENSE)
 [![Release: v1.2.1](https://img.shields.io/badge/Release-v1.2.1-orange)](https://github.com/PHPSmoker/Video-Trimmer/releases/latest)
 [![UI: EN | PL](https://img.shields.io/badge/UI-EN%20%7C%20PL-555)](#-szybki-start-polski)
+[![YouTube Tutorial: EN | PL](https://img.shields.io/badge/YouTube-Tutorial%20EN%20%7C%20PL-FF0000?logo=youtube&logoColor=white)](#video-tutorial)
 
 **Batch-trim dozens of gameplay replays or event clips in seconds with 0% quality loss — 100% locally on Windows, with zero setup, no account, and no watermarks.**
 Double-click `START.bat` to load an entire 4K folder straight from disk, jump straight to action peaks, approve clips with `Enter`, and safely reclaim gigabytes of SSD space.
@@ -19,6 +20,8 @@ Double-click `START.bat` to load an entire 4K folder straight from disk, jump st
 
 <p align="center">
   <a href="https://github.com/PHPSmoker/Video-Trimmer/releases/latest"><strong>⬇️ Download Latest Release (v1.2.1)</strong></a>
+  &nbsp;&nbsp;•&nbsp;&nbsp;
+  <a href="#video-tutorial"><strong>▶️ Video Tutorial (EN / PL)</strong></a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
   <a href="#-quick-start-english">🇬🇧 Quick Start (EN)</a>
   &nbsp;&nbsp;•&nbsp;&nbsp;
@@ -37,6 +40,16 @@ Double-click `START.bat` to load an entire 4K folder straight from disk, jump st
 - **Smart Cut & GPU Scope:** Hybrid Smart Cut works on **H.264 / HEVC** (outside `.webm / .avi / .wmv`), automatically falling back to Frame-Exact when needed. Hardware GPU acceleration (`NVENC / QSV / AMF`) covers 8-bit H.264 (`Smart Cut` lead-in & `Frame-Exact`), with automatic CPU fallback otherwise.
 - **Best Moment:** Fast signal-based audio (RMS/spikes) + motion (`scdet`) heuristic — lightweight and instant, with no heavy ML vision weights required.
 </details>
+
+---
+
+<a id="video-tutorial"></a>
+## ▶️ Video Tutorial (EN / PL)
+
+| 🇬🇧 English Walkthrough | 🇵🇱 Poradnik po polsku |
+| :---: | :---: |
+| [![EventCut Studio — English Tutorial](https://img.youtube.com/vi/Qdg-Hk1onyE/maxresdefault.jpg)](https://www.youtube.com/watch?v=Qdg-Hk1onyE) | [![EventCut Studio — Polski poradnik](https://img.youtube.com/vi/DbnSZsbC_gs/maxresdefault.jpg)](https://www.youtube.com/watch?v=DbnSZsbC_gs) |
+| **[▶️ Watch on YouTube (EN)](https://www.youtube.com/watch?v=Qdg-Hk1onyE)** | **[▶️ Obejrzyj na YouTube (PL)](https://www.youtube.com/watch?v=DbnSZsbC_gs)** |
 
 ---
 
