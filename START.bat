@@ -6,12 +6,22 @@ cd /d "%~dp0"
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 set "DEPS_MARK=%~dp0.venv\.deps_installed"
+set "DEPS_SHA=%~dp0.venv\.deps_req_sha256"
 
 if not exist "%VENV_PY%" goto :need_setup
-if exist "%DEPS_MARK%" goto :check_ffmpeg
+if exist "%DEPS_SHA%" (
+    "%VENV_PY%" -c "import hashlib,pathlib,sys; h=hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest().lower(); p=pathlib.Path('.venv/.deps_req_sha256'); sys.exit(0 if p.exists() and p.read_text(encoding='utf-8').strip().lower()==h else 1)" >nul 2>nul
+    if not errorlevel 1 goto :check_ffmpeg
+    goto :need_setup
+)
+if exist "%DEPS_MARK%" (
+    "%VENV_PY%" -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest().lower(); pathlib.Path('.venv/.deps_req_sha256').write_text(h, encoding='utf-8')" >nul 2>nul
+    goto :check_ffmpeg
+)
 "%VENV_PY%" -c "import fastapi, uvicorn, multipart" >nul 2>nul
 if not errorlevel 1 (
     echo ok> "%DEPS_MARK%"
+    "%VENV_PY%" -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest().lower(); pathlib.Path('.venv/.deps_req_sha256').write_text(h, encoding='utf-8')" >nul 2>nul
     goto :check_ffmpeg
 )
 
@@ -22,6 +32,9 @@ echo   EventCut Studio - First-time automatic setup
 echo   Pierwsze uruchomienie - automatyczna konfiguracja srodowiska
 echo ================================================================
 echo.
+
+REM If .venv already exists (e.g. upgrading dependencies), just install into it
+if exist "%VENV_PY%" goto :install_into_existing_venv
 
 REM 1. Check for real system Python 3.10+ (ignores Microsoft Store stub)
 set "SYS_PY="
@@ -69,6 +82,7 @@ echo [3/3] Installing app dependencies...
 if errorlevel 1 goto :setup_failed
 
 echo ok> "%DEPS_MARK%"
+"%VENV_PY%" -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest().lower(); pathlib.Path('.venv/.deps_req_sha256').write_text(h, encoding='utf-8')" >nul 2>nul
 goto :check_ffmpeg
 
 :setup_with_sys_python
@@ -78,11 +92,18 @@ if not exist "%VENV_PY%" (
     if errorlevel 1 goto :setup_failed
 )
 
-echo [2/2] Installing app dependencies...
-"%VENV_PY%" -m pip install -r "%~dp0requirements.txt"
-if errorlevel 1 goto :setup_failed
+:install_into_existing_venv
+echo [2/2] Installing / updating app dependencies...
+if exist "%~dp0.tools\uv\uv.exe" (
+    "%~dp0.tools\uv\uv.exe" pip install --python "%VENV_PY%" -r "%~dp0requirements.txt"
+    if errorlevel 1 goto :setup_failed
+) else (
+    "%VENV_PY%" -m pip install -r "%~dp0requirements.txt"
+    if errorlevel 1 goto :setup_failed
+)
 
 echo ok> "%DEPS_MARK%"
+"%VENV_PY%" -c "import hashlib,pathlib; h=hashlib.sha256(pathlib.Path('requirements.txt').read_bytes()).hexdigest().lower(); pathlib.Path('.venv/.deps_req_sha256').write_text(h, encoding='utf-8')" >nul 2>nul
 goto :check_ffmpeg
 
 :check_ffmpeg

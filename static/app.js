@@ -442,6 +442,19 @@
       state.defaultOutputDir = data.default_output_dir || "";
       state.hwEncoder = data.hw_encoder || null;
       state.montageAvailable = !!(montageStatus && montageStatus.available);
+      if (data.update) {
+        applyUpdateStatus(data.update);
+        if (data.update.auto_check && !data.update.last_checked_at) {
+          setTimeout(() => refreshUpdateStatusSilent(), 2600);
+        }
+      }
+      try {
+        const updatedTo = sessionStorage.getItem("eventcut_updated_to");
+        if (updatedTo) {
+          sessionStorage.removeItem("eventcut_updated_to");
+          showToast(t("upd_toast_updated", { ver: data.app_version || updatedTo }), "success", 4800);
+        }
+      } catch (_) {}
       if (!data.ffmpeg_ok) {
         state.engineState = "no_ffmpeg";
         renderEngineBadge();
@@ -2099,6 +2112,7 @@
   onLangChange(() => {
     renderEngineBadge();
     renderHwEncoderBadge();
+    renderUpdateUI();
     renderOutputDirDisplay();
     renderQueue();
     syncModeCards();
@@ -2365,6 +2379,365 @@
     });
   }
 
+  // ── App Auto-Update UI (GitHub Releases / Safe Git Mode) ───────────────────
+
+  const updEls = {
+    badge: document.getElementById("appVersionBadge"),
+    badgeDot: document.getElementById("appVersionDot"),
+    badgeText: document.getElementById("appVersionText"),
+    modal: document.getElementById("updateModal"),
+    btnClose: document.getElementById("btnCloseUpdate"),
+    modeTag: document.getElementById("updateModeTag"),
+    summaryCard: document.getElementById("updateSummaryCard"),
+    statusTitle: document.getElementById("updateStatusTitle"),
+    versionLine: document.getElementById("updateVersionLine"),
+    metaLine: document.getElementById("updateMetaLine"),
+    noticeBox: document.getElementById("updateNoticeBox"),
+    notesWrap: document.getElementById("updateNotesWrap"),
+    notesBody: document.getElementById("updateNotesBody"),
+    progressBox: document.getElementById("updateProgressBox"),
+    progressStage: document.getElementById("updateProgressStage"),
+    progressPct: document.getElementById("updateProgressPct"),
+    progressBar: document.getElementById("updateProgressBar"),
+    btnInstall: document.getElementById("btnUpdateInstall"),
+    btnInstallText: document.getElementById("btnUpdateInstallText"),
+    btnCheck: document.getElementById("btnUpdateCheck"),
+    btnSkip: document.getElementById("btnUpdateSkip"),
+    linkGithub: document.getElementById("linkUpdateGithub"),
+    chkAutoCheck: document.getElementById("chkUpdateAutoCheck"),
+  };
+
+  const updateState = {
+    info: null,
+    checking: false,
+    installing: false,
+    pollTimer: null,
+    reconnectTimer: null,
+  };
+
+  function formatUpdateBytesShort(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return "";
+    if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function applyUpdateStatus(info) {
+    if (!info || typeof info !== "object") return;
+    updateState.info = info;
+    renderUpdateUI();
+  }
+
+  async function refreshUpdateStatusSilent() {
+    try {
+      const info = await apiJson("/api/update/status");
+      applyUpdateStatus(info);
+    } catch (_) {}
+  }
+
+  function renderUpdateUI() {
+    const info = updateState.info;
+    if (!updEls.badge || !info) return;
+
+    const curVer = info.current_version || "1.2.2";
+    const latest = info.latest || null;
+    const latestVer = latest && latest.version ? latest.version : "";
+    const avail = Boolean(info.update_available && latestVer);
+    const badgeActive = Boolean(info.badge_visible && avail);
+    const loc = getLang() === "pl" ? "pl-PL" : "en-GB";
+
+    updEls.badge.classList.toggle("has-update", badgeActive);
+    updEls.badgeDot.classList.toggle("hidden", !badgeActive);
+    updEls.badgeText.textContent = badgeActive ? `v${latestVer} ↑` : `v${curVer}`;
+    updEls.badge.title = badgeActive
+      ? t("upd_badge_available_title", { ver: latestVer })
+      : t("upd_badge_title");
+
+    if (!updEls.modal) return;
+
+    if (info.is_git) {
+      updEls.modeTag.classList.remove("hidden");
+      updEls.modeTag.textContent = info.git_branch ? `Git · ${info.git_branch}` : "Git / Dev";
+    } else {
+      updEls.modeTag.classList.add("hidden");
+    }
+
+    updEls.summaryCard.classList.toggle("has-update", avail);
+    if (updateState.checking) {
+      updEls.statusTitle.textContent = t("upd_status_checking");
+      updEls.versionLine.textContent = `v${curVer}`;
+    } else if (avail) {
+      updEls.statusTitle.textContent = t("upd_status_available");
+      updEls.versionLine.textContent = `v${curVer} → v${latestVer}`;
+    } else if (info.last_checked_at > 0) {
+      updEls.statusTitle.textContent = t("upd_status_up_to_date");
+      updEls.versionLine.textContent = `v${curVer}`;
+    } else {
+      updEls.statusTitle.textContent = t("upd_status_not_checked");
+      updEls.versionLine.textContent = `v${curVer}`;
+    }
+
+    const metaParts = [];
+    if (avail && latest) {
+      if (latest.published_at) {
+        const d = new Date(latest.published_at);
+        if (!Number.isNaN(d.getTime())) {
+          metaParts.push(t("upd_meta_published", { date: d.toLocaleDateString(loc) }));
+        }
+      }
+      if (latest.asset_size) {
+        metaParts.push(t("upd_meta_size", { size: formatUpdateBytesShort(latest.asset_size) }));
+      }
+    } else if (info.last_checked_at > 0) {
+      const d = new Date(info.last_checked_at * 1000);
+      metaParts.push(
+        t("upd_meta_last_checked", {
+          time: d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" }),
+        })
+      );
+    }
+    updEls.metaLine.textContent = metaParts.join(" · ");
+
+    updEls.noticeBox.classList.add("hidden");
+    updEls.noticeBox.classList.remove("is-error", "is-info");
+    if (info.last_error) {
+      updEls.noticeBox.textContent = info.last_error;
+      updEls.noticeBox.classList.add("is-error");
+      updEls.noticeBox.classList.remove("hidden");
+    } else if (info.busy_reason === "export") {
+      updEls.noticeBox.textContent = t("upd_notice_busy_export");
+      updEls.noticeBox.classList.remove("hidden");
+    } else if (avail && info.install_mode === "git_dirty") {
+      updEls.noticeBox.textContent = t("upd_notice_git_dirty");
+      updEls.noticeBox.classList.remove("hidden");
+    } else if (avail && info.install_mode === "git_clean") {
+      updEls.noticeBox.textContent = t("upd_notice_git_clean", { branch: info.git_branch || "main" });
+      updEls.noticeBox.classList.add("is-info");
+      updEls.noticeBox.classList.remove("hidden");
+    }
+
+    const notes = latest && latest.body ? latest.body.trim() : "";
+    if (notes && (avail || info.last_checked_at > 0)) {
+      updEls.notesBody.textContent = notes;
+      updEls.notesWrap.classList.remove("hidden");
+    } else {
+      updEls.notesWrap.classList.add("hidden");
+    }
+
+    const canInstall = avail && info.can_auto_update && !info.busy && !updateState.installing;
+    updEls.btnInstall.classList.toggle("hidden", !avail || !info.can_auto_update);
+    updEls.btnInstall.disabled = !canInstall;
+    updEls.btnInstallText.textContent =
+      info.install_mode === "git_clean" ? t("upd_btn_install_git") : t("upd_btn_install");
+
+    updEls.btnCheck.disabled = updateState.checking || updateState.installing;
+    const checkSpan = updEls.btnCheck.querySelector("span");
+    if (checkSpan) {
+      checkSpan.textContent = updateState.checking ? t("upd_btn_checking") : t("upd_btn_check");
+    }
+
+    if (avail && !updateState.installing) {
+      updEls.btnSkip.classList.remove("hidden");
+      updEls.btnSkip.textContent = info.is_skipped
+        ? t("upd_btn_unskip", { ver: latestVer })
+        : t("upd_btn_skip");
+    } else {
+      updEls.btnSkip.classList.add("hidden");
+    }
+
+    updEls.linkGithub.href =
+      (latest && latest.html_url) || info.releases_url || "https://github.com/PHPSmoker/Video-Trimmer/releases";
+    updEls.chkAutoCheck.checked = Boolean(info.auto_check);
+  }
+
+  function openUpdateModal() {
+    if (!updEls.modal) return;
+    updEls.modal.classList.remove("hidden");
+    renderUpdateUI();
+    refreshUpdateStatusSilent();
+  }
+
+  function closeUpdateModal() {
+    if (!updEls.modal || updateState.installing) return;
+    updEls.modal.classList.add("hidden");
+  }
+
+  function formatUpdateStageText(stage, fallback) {
+    const key = `upd_stage_${stage}`;
+    const localized = t(key);
+    return localized !== key ? localized : (fallback || stage);
+  }
+
+  function stopUpdatePolling() {
+    if (updateState.pollTimer) {
+      clearInterval(updateState.pollTimer);
+      updateState.pollTimer = null;
+    }
+    if (updateState.reconnectTimer) {
+      clearInterval(updateState.reconnectTimer);
+      updateState.reconnectTimer = null;
+    }
+  }
+
+  function startReconnectWait(targetVer) {
+    if (updateState.reconnectTimer) return;
+    if (updateState.pollTimer) {
+      clearInterval(updateState.pollTimer);
+      updateState.pollTimer = null;
+    }
+    updEls.progressBox.classList.remove("hidden");
+    updEls.progressStage.textContent = t("upd_stage_waiting");
+    updEls.progressPct.textContent = "99%";
+    updEls.progressBar.style.width = "99%";
+
+    let sawDown = false;
+    let attempts = 0;
+    updateState.reconnectTimer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const resp = await fetch(`/api/health?_ts=${Date.now()}`, { cache: "no-store" });
+        if (resp.ok) {
+          const data = await resp.json();
+          const newVer = data.app_version || "";
+          if (sawDown || (targetVer && newVer === targetVer) || attempts >= 6) {
+            stopUpdatePolling();
+            try {
+              sessionStorage.setItem("eventcut_updated_to", newVer || targetVer || "");
+            } catch (_) {}
+            window.location.reload();
+          }
+        }
+      } catch (_) {
+        sawDown = true;
+      }
+    }, 1200);
+  }
+
+  async function runManualUpdateCheck() {
+    if (updateState.checking || updateState.installing) return;
+    updateState.checking = true;
+    renderUpdateUI();
+    try {
+      const info = await apiJson("/api/update/check", { method: "POST" });
+      updateState.checking = false;
+      applyUpdateStatus(info);
+      if (info.last_error) {
+        showToast(info.last_error, "error", 4500);
+      } else if (info.update_available && info.latest) {
+        showToast(t("upd_toast_available", { ver: info.latest.version }), "success", 3800);
+      } else {
+        showToast(t("upd_toast_up_to_date", { ver: info.current_version }), "success", 3200);
+      }
+    } catch (err) {
+      updateState.checking = false;
+      renderUpdateUI();
+      showToast(err.message, "error", 4500);
+    }
+  }
+
+  async function startAppUpdateInstall() {
+    if (updateState.installing) return;
+    const targetVer = updateState.info && updateState.info.latest ? updateState.info.latest.version : "";
+    updateState.installing = true;
+    updEls.progressBox.classList.remove("hidden");
+    updEls.progressStage.textContent = t("upd_stage_checking");
+    updEls.progressPct.textContent = "5%";
+    updEls.progressBar.style.width = "5%";
+    renderUpdateUI();
+
+    try {
+      // Persist current session before restarting so user clips restore automatically
+      try {
+        const payload = buildSessionPayload();
+        writeLocalSessionCache(payload);
+        await fetch("/api/session/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch (_) {}
+
+      await apiJson("/api/update/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reopen_browser: false }),
+      });
+
+      updateState.pollTimer = setInterval(async () => {
+        try {
+          const job = await apiJson("/api/update/progress");
+          const pct = Math.max(0, Math.min(100, Number(job.progress || 0)));
+          updEls.progressPct.textContent = `${pct}%`;
+          updEls.progressBar.style.width = `${pct}%`;
+          updEls.progressStage.textContent = formatUpdateStageText(job.stage, job.message);
+
+          if (job.status === "restarting") {
+            startReconnectWait(job.target_version || targetVer);
+          } else if (job.status === "error") {
+            stopUpdatePolling();
+            updateState.installing = false;
+            updEls.progressBox.classList.add("hidden");
+            showToast(job.error || "Update failed", "error", 5000);
+            await refreshUpdateStatusSilent();
+          } else if (job.status === "done") {
+            stopUpdatePolling();
+            updateState.installing = false;
+            updEls.progressBox.classList.add("hidden");
+            await refreshUpdateStatusSilent();
+          }
+        } catch (_) {
+          startReconnectWait(targetVer);
+        }
+      }, 500);
+    } catch (err) {
+      updateState.installing = false;
+      updEls.progressBox.classList.add("hidden");
+      renderUpdateUI();
+      showToast(err.message, "error", 5000);
+    }
+  }
+
+  if (updEls.badge) {
+    updEls.badge.addEventListener("click", openUpdateModal);
+    updEls.btnClose.addEventListener("click", closeUpdateModal);
+    updEls.modal.addEventListener("click", (e) => {
+      if (e.target === updEls.modal) closeUpdateModal();
+    });
+    updEls.btnCheck.addEventListener("click", runManualUpdateCheck);
+    updEls.btnInstall.addEventListener("click", startAppUpdateInstall);
+
+    updEls.btnSkip.addEventListener("click", async () => {
+      if (!updateState.info || !updateState.info.latest) return;
+      const latestVer = updateState.info.latest.version || "";
+      const nextSkip = updateState.info.is_skipped ? "" : latestVer;
+      try {
+        const info = await apiJson("/api/update/preferences", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ skipped_version: nextSkip }),
+        });
+        applyUpdateStatus(info);
+        if (nextSkip) showToast(t("upd_toast_skipped", { ver: latestVer }), "info", 3200);
+      } catch (err) {
+        showToast(err.message, "error", 4000);
+      }
+    });
+
+    updEls.chkAutoCheck.addEventListener("change", async () => {
+      try {
+        const info = await apiJson("/api/update/preferences", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auto_check: updEls.chkAutoCheck.checked }),
+        });
+        applyUpdateStatus(info);
+        showToast(t("upd_toast_pref_saved"), "info", 2800);
+      } catch (err) {
+        showToast(err.message, "error", 4000);
+      }
+    });
+  }
+
   els.btnShortcuts.addEventListener("click", () => els.shortcutsModal.classList.remove("hidden"));
   els.btnCloseShortcuts.addEventListener("click", () => els.shortcutsModal.classList.add("hidden"));
   els.shortcutsModal.addEventListener("click", (e) => {
@@ -2376,6 +2749,10 @@
     const tag = (e.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
     if (!els.exportModal.classList.contains("hidden")) return;
+    if (updEls.modal && !updEls.modal.classList.contains("hidden")) {
+      if (e.key === "Escape") closeUpdateModal();
+      return;
+    }
 
     if (e.code === "Space") {
       e.preventDefault();

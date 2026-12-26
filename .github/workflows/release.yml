@@ -52,6 +52,7 @@ jobs:
             --exclude='Trimmed' \
             --exclude='Przyciete' \
             --exclude='dist' \
+            --exclude='.update_backup' \
             --exclude='__pycache__' \
             --exclude='*.pyc' \
             --exclude='*.pyo' \
@@ -65,11 +66,15 @@ jobs:
             ./ "$STAGE/"
           test -f "$STAGE/START.bat"
           (cd dist && zip -r "${{ steps.meta.outputs.zip_name }}" "EventCut-Studio")
-          ls -lh "dist/${{ steps.meta.outputs.zip_name }}"
+          (cd dist && sha256sum "${{ steps.meta.outputs.zip_name }}" > "${{ steps.meta.outputs.zip_name }}.sha256")
+          ls -lh "dist/${{ steps.meta.outputs.zip_name }}" "dist/${{ steps.meta.outputs.zip_name }}.sha256"
+          cat "dist/${{ steps.meta.outputs.zip_name }}.sha256"
 
       - name: Attach ZIP to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          files: dist/${{ steps.meta.outputs.zip_name }}
+          files: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/${{ steps.meta.outputs.zip_name }}.sha256
           generate_release_notes: true

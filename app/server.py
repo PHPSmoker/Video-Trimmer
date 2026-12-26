@@ -40,6 +40,12 @@ from app.video_engine import (
     trim_video,
 )
 
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import updater
+import version as app_meta
+
 STATIC_DIR = ROOT_DIR / "static"
 CACHE_DIR = ROOT_DIR / ".cache"
 MEDIA_CACHE_DIR = CACHE_DIR / "media"
@@ -176,6 +182,14 @@ def _cleanup_cache_dirs() -> None:
         pass
 
 
+def _background_update_check() -> None:
+    time.sleep(1.2)
+    try:
+        updater.check_for_updates(force=False, silent=True)
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     threading.Thread(
@@ -183,10 +197,15 @@ async def _lifespan(_app: FastAPI):
         name="eventcut-cache-cleanup",
         daemon=True,
     ).start()
+    threading.Thread(
+        target=_background_update_check,
+        name="eventcut-update-check",
+        daemon=True,
+    ).start()
     yield
 
 
-app = FastAPI(title="EventCut Studio API", version="1.2.1", lifespan=_lifespan)
+app = FastAPI(title=f"{app_meta.APP_NAME} API", version=app_meta.APP_VERSION, lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -366,6 +385,8 @@ def health_check() -> dict:
 
     return {
         "status": "ok",
+        "app_version": app_meta.APP_VERSION,
+        "update": _get_update_status_payload(),
         "ffmpeg_ok": ffmpeg_ok,
         "ffmpeg_version": ffmpeg_version,
         "hw_encoder": hw_encoder,
@@ -1385,6 +1406,105 @@ async def send_to_montage(req: SendToMontageRequest) -> dict:
 
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _dispatch)
+
+
+# ─── Endpointy Auto-Update (GitHub Releases / Git Safe Mode) ──────────────────
+
+
+class UpdatePreferencesRequest(BaseModel):
+    auto_check: Optional[bool] = None
+    skipped_version: Optional[str] = None
+
+
+class UpdateApplyRequest(BaseModel):
+    reopen_browser: bool = False
+
+
+def _active_busy_reason() -> str:
+    with JOBS_LOCK:
+        for job in JOBS.values():
+            if job.get("status") == "running":
+                return "export"
+    return ""
+
+
+def _get_update_status_payload() -> Dict[str, Any]:
+    payload = updater.get_update_status()
+    busy_reason = _active_busy_reason()
+    payload["busy"] = bool(busy_reason)
+    payload["busy_reason"] = busy_reason
+    return payload
+
+
+def _request_graceful_shutdown() -> None:
+    shutdown_fn = getattr(app.state, "request_shutdown", None)
+    if callable(shutdown_fn):
+        shutdown_fn()
+
+        def _force_exit_fallback() -> None:
+            time.sleep(5.0)
+            os._exit(0)
+
+        threading.Thread(target=_force_exit_fallback, daemon=True).start()
+    else:
+        threading.Timer(0.4, lambda: os._exit(0)).start()
+
+
+@app.get("/api/update/status")
+def api_update_status() -> Dict[str, Any]:
+    return _get_update_status_payload()
+
+
+@app.post("/api/update/check")
+def api_update_check() -> Dict[str, Any]:
+    payload = updater.check_for_updates(force=True, silent=False)
+    busy_reason = _active_busy_reason()
+    payload["busy"] = bool(busy_reason)
+    payload["busy_reason"] = busy_reason
+    return payload
+
+
+@app.post("/api/update/preferences")
+def api_update_preferences(req: UpdatePreferencesRequest) -> Dict[str, Any]:
+    payload = updater.set_update_preferences(
+        auto_check=req.auto_check,
+        skipped_version=req.skipped_version,
+    )
+    busy_reason = _active_busy_reason()
+    payload["busy"] = bool(busy_reason)
+    payload["busy_reason"] = busy_reason
+    return payload
+
+
+@app.post("/api/update/apply")
+def api_update_apply(req: Optional[UpdateApplyRequest] = None) -> Dict[str, Any]:
+    busy_reason = _active_busy_reason()
+    if busy_reason == "export":
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot update while a video export is in progress. / Nie można zaktualizować podczas eksportu wideo.",
+        )
+
+    install = updater.detect_install_mode()
+    if install["mode"] == "git_dirty":
+        raise HTTPException(
+            status_code=409,
+            detail="Local uncommitted Git changes detected. Commit or stash them, then run `git pull`. / Wykryto lokalne niezapisane zmiany Git — wykonaj `git pull` ręcznie.",
+        )
+
+    current_port = int(getattr(app.state, "server_port", 0) or 0)
+    reopen = bool(req.reopen_browser) if req is not None else False
+    job = updater.start_update_job(
+        current_port=current_port,
+        reopen_browser=reopen,
+        on_ready_to_restart=_request_graceful_shutdown,
+    )
+    return {"started": True, "job": job}
+
+
+@app.get("/api/update/progress")
+def api_update_progress() -> Dict[str, Any]:
+    return updater.get_update_job_status()
 
 
 if __name__ == "__main__":

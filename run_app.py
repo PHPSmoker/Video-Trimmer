@@ -15,6 +15,7 @@ from pathlib import Path
 
 import uvicorn
 
+import version as app_meta
 from app.server import app
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -109,14 +110,27 @@ def main() -> None:
 
     env_port = int(os.environ.get("EVENTCUT_PORT", "0") or "0")
     requested_port = args.port or env_port
-    port = requested_port if requested_port > 0 else find_free_port(DEFAULT_PORT)
+    if requested_port > 0:
+        port = 0
+        for _ in range(10):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind((args.host, requested_port))
+                    port = requested_port
+                    break
+                except OSError:
+                    time.sleep(0.2)
+        if port == 0:
+            port = find_free_port(requested_port)
+    else:
+        port = find_free_port(DEFAULT_PORT)
     url = f"http://{args.host}:{port}"
 
     _write_port_file(port, url)
     atexit.register(_cleanup_port_file)
 
     print("=" * 56)
-    print("  EventCut Studio — Bezstratne przycinanie filmow")
+    print(f"  {app_meta.APP_NAME} v{app_meta.APP_VERSION} — Bezstratne przycinanie filmow")
     print(f"  Adres lokalny / Local URL: {url}")
     print("  Zamknij to okno, aby wylaczyc serwer aplikacji.")
     print("=" * 56)
@@ -125,8 +139,13 @@ def main() -> None:
     if not no_browser:
         threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
 
+    config = uvicorn.Config(app, host=args.host, port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    app.state.server_port = port
+    app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+
     try:
-        uvicorn.run(app, host=args.host, port=port, log_level="warning")
+        server.run()
     finally:
         _cleanup_port_file()
 
